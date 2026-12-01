@@ -1,3 +1,10 @@
+## [1.12.16](https://github.com/martynvdijke/vandyke/compare/v1.12.15...v1.12.16) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** update module modernc.org/sqlite to v1.64.0 ([c001c09](https://github.com/martynvdijke/vandyke/commit/c001c09fa4abded0cc9c5e16dcb562dcfe5b793c))
+
 ## [1.12.15](https://github.com/martynvdijke/vandyke/compare/v1.12.14...v1.12.15) (2026-11-30)
 
 ## [1.12.14](https://github.com/martynvdijke/vandyke/compare/v1.12.13...v1.12.14) (2026-11-28)
