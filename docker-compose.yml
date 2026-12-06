@@ -6,6 +6,8 @@ services:
     # container (homelab/deathstar), which also uses the name `vandyke`.
     container_name: vandyke-dev
     restart: unless-stopped
+    # tini as PID 1 so exited healthcheck/helper children are reaped
+    init: true
     ports:
       - "8080:8080"
     environment:
