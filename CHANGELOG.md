@@ -1,3 +1,10 @@
+## [1.12.21](https://github.com/martynvdijke/vandyke/compare/v1.12.20...v1.12.21) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#54](https://github.com/martynvdijke/vandyke/issues/54)) ([5977b55](https://github.com/martynvdijke/vandyke/commit/5977b5560a898d745c493cfdd5f68b1d6d2bc12d))
+
 ## [1.12.20](https://github.com/martynvdijke/vandyke/compare/v1.12.19...v1.12.20) (2026-12-08)
 
 ## [1.12.19](https://github.com/martynvdijke/vandyke/compare/v1.12.18...v1.12.19) (2026-12-05)
