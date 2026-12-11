@@ -1,3 +1,5 @@
+## [1.12.22](https://github.com/martynvdijke/vandyke/compare/v1.12.21...v1.12.22) (2026-12-11)
+
 ## [1.12.21](https://github.com/martynvdijke/vandyke/compare/v1.12.20...v1.12.21) (2026-12-10)
 
 
