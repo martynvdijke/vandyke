@@ -105,7 +105,7 @@ func TestTagPageRendersFilteredLedgerAndCanonical(t *testing.T) {
 	}
 	for _, want := range []string{
 		"getagd",
-		`href="/entries?tag=misheard"`,
+		`href="/tags/misheard"`,
 		`<link rel="canonical" href="` + srv.URL + `/tags/misheard">`,
 		"1 entry carry this tag",
 	} {
@@ -166,7 +166,7 @@ func TestLedgerTagFilterChipsAndPersistence(t *testing.T) {
 	if !strings.Contains(body, `href="/entries?`) || !strings.Contains(body, "tag=typo") {
 		t.Fatal("sort or pager link dropped the tag")
 	}
-	if !strings.Contains(body, `href="/entries?tag=typo"`) {
+	if !strings.Contains(body, `href="/tags/typo"`) {
 		t.Fatal("ledger row has no tag chip linking to the filter")
 	}
 
@@ -200,7 +200,7 @@ func TestLedgerTagFilterChipsAndPersistence(t *testing.T) {
 
 	// The permalink shows the same chips.
 	status, _, permalink := fetch(t, srv, "/e/"+strconv.FormatInt(tagged.ID, 10), nil)
-	if status != http.StatusOK || !strings.Contains(permalink, `href="/entries?tag=typo"`) {
+	if status != http.StatusOK || !strings.Contains(permalink, `href="/tags/typo"`) {
 		t.Fatalf("permalink has no tag chip (%d)", status)
 	}
 

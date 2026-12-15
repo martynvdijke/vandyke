@@ -2,6 +2,7 @@
 package web
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"encoding/xml"
@@ -68,9 +69,10 @@ func New(st *store.Store, limiter *ratelimit.Limiter, umami func() config.Umami,
 			}
 			return t.Format("02 Jan 2006")
 		},
-		"entryNo": func(id int64) string { return fmt.Sprintf("#%04d", id) },
-		"inc":     func(i int) int { return i + 1 },
-		"dec":     func(i int) int { return i - 1 },
+		"entryNo":    func(id int64) string { return fmt.Sprintf("#%04d", id) },
+		"inc":        func(i int) int { return i + 1 },
+		"dec":        func(i int) int { return i - 1 },
+		"personPath": func(name string) string { return "/p/" + url.PathEscape(name) },
 	}).ParseFS(templatesFS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
@@ -142,6 +144,11 @@ type pageData struct {
 	FormMeaning   string
 	FormPerson    string
 	Year          int
+
+	// Dialog options: the shared tag vocabulary and the distinct attributed
+	// persons offered as datalist suggestions in the public add dialog.
+	TagOptions    []tagOption
+	DialogPersons []string
 
 	// Slip is the day's chosen entry; nil while a listing parameter is active
 	// or when the ledger has nothing live.
@@ -232,13 +239,15 @@ type statsPageData struct {
 
 	// Ledger and the dialog fields let the shared masthead's add/info triggers
 	// resolve to dialogs rendered on this page.
-	Ledger      ledgerData
-	ShowAdd     bool
-	ShowInfo    bool
-	FormError   string
-	FormWord    string
-	FormMeaning string
-	FormPerson  string
+	Ledger        ledgerData
+	ShowAdd       bool
+	ShowInfo      bool
+	FormError     string
+	FormWord      string
+	FormMeaning   string
+	FormPerson    string
+	TagOptions    []tagOption
+	DialogPersons []string
 }
 
 type yearBar struct {
@@ -404,6 +413,13 @@ func (w *Web) handleStats(rw http.ResponseWriter, r *http.Request) {
 	data.OGImage = w.absoluteURL(r, ogDefaultPath)
 	data.OGImageAlt = "vanDyke — the LANCo misspelling ledger"
 	data.JSONLD = statsJSONLD(stats, data.CanonicalURL, w.absoluteURL(r, "/api/v1/stats"))
+	options, persons, err := w.dialogData(r.Context(), nil)
+	if err != nil {
+		w.renderInternalError(rw, err)
+		return
+	}
+	data.TagOptions = options
+	data.DialogPersons = persons
 	w.render(rw, http.StatusOK, "stats", data)
 }
 
@@ -434,6 +450,10 @@ func (w *Web) handleLedger(rw http.ResponseWriter, r *http.Request) {
 	// a complete document so sort, pager and clear-search links keep working.
 	if r.Header.Get("HX-Request") != "" {
 		w.render(rw, http.StatusOK, "ledger", data)
+		return
+	}
+	if err := w.fillDialog(r.Context(), &data, nil); err != nil {
+		w.renderInternalError(rw, err)
 		return
 	}
 	w.render(rw, http.StatusOK, "ledger-page", data)
@@ -644,6 +664,88 @@ func (w *Web) absoluteURL(r *http.Request, path string) string {
 	return httpx.BaseURL(r, w.publicBaseURL, w.trustProxy) + path
 }
 
+// tagOption is one checkbox in the public add dialog's tag list, matching the
+// admin edit form's vocabulary and selection state.
+type tagOption struct {
+	ID       int64
+	Name     string
+	Slug     string
+	Color    string
+	Selected bool
+}
+
+// dialogData loads the shared tag vocabulary and the existing person names for
+// the add dialog. selected marks the tag checkboxes to keep checked, e.g. when
+// a full-page validation error re-renders the form.
+func (w *Web) dialogData(ctx context.Context, selected []int64) ([]tagOption, []string, error) {
+	tags, err := w.store.ListTags(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	persons, err := w.store.Persons(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return buildTagOptions(tags, selected), persons, nil
+}
+
+func (w *Web) fillDialog(ctx context.Context, data *pageData, selected []int64) error {
+	options, persons, err := w.dialogData(ctx, selected)
+	if err != nil {
+		return err
+	}
+	data.TagOptions = options
+	data.DialogPersons = persons
+	return nil
+}
+
+func buildTagOptions(tags []store.Tag, selected []int64) []tagOption {
+	chosen := make(map[int64]bool, len(selected))
+	for _, id := range selected {
+		if id > 0 {
+			chosen[id] = true
+		}
+	}
+	options := make([]tagOption, 0, len(tags))
+	for _, tag := range tags {
+		options = append(options, tagOption{
+			ID:       tag.ID,
+			Name:     tag.Name,
+			Slug:     tag.Slug,
+			Color:    tag.Color,
+			Selected: chosen[tag.ID],
+		})
+	}
+	return options
+}
+
+func selectTagOptions(options []tagOption, selected []int64) []tagOption {
+	chosen := make(map[int64]bool, len(selected))
+	for _, id := range selected {
+		if id > 0 {
+			chosen[id] = true
+		}
+	}
+	for i := range options {
+		options[i].Selected = chosen[options[i].ID]
+	}
+	return options
+}
+
+// parseTagIDs reads the add form's tag checkboxes. Malformed and non-positive
+// ids are ignored; unknown ids are dropped by the store.
+func parseTagIDs(raw []string) []int64 {
+	ids := make([]int64, 0, len(raw))
+	for _, value := range raw {
+		id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil || id <= 0 {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 	isHTMX := r.Header.Get("HX-Request") != ""
 	ip := httpx.ClientIP(r, w.trustProxy)
@@ -656,7 +758,7 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 		if isHTMX {
 			w.renderFormError(rw, message)
 		} else {
-			w.renderIndexError(rw, r, http.StatusTooManyRequests, message, "", "", "")
+			w.renderIndexError(rw, r, http.StatusTooManyRequests, message, "", "", "", nil)
 		}
 		return
 	}
@@ -672,7 +774,7 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 		if isHTMX {
 			w.renderFormError(rw, message)
 		} else {
-			w.renderIndexError(rw, r, http.StatusRequestEntityTooLarge, message, "", "", "")
+			w.renderIndexError(rw, r, http.StatusRequestEntityTooLarge, message, "", "", "", nil)
 		}
 		return
 	}
@@ -683,6 +785,7 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 	word := strings.TrimSpace(r.PostFormValue("word"))
 	meaning := strings.TrimSpace(r.PostFormValue("meaning"))
 	person := strings.TrimSpace(r.PostFormValue("person"))
+	tagIDs := parseTagIDs(r.Form["tags"])
 
 	var photo *store.Photo
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
@@ -694,7 +797,7 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 			if isHTMX {
 				w.renderFormError(rw, message)
 			} else {
-				w.renderIndexError(rw, r, http.StatusUnprocessableEntity, message, word, meaning, person)
+				w.renderIndexError(rw, r, http.StatusUnprocessableEntity, message, word, meaning, person, tagIDs)
 			}
 			return
 		}
@@ -706,7 +809,7 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 		if isHTMX {
 			w.renderFormError(rw, message)
 		} else {
-			w.renderIndexError(rw, r, http.StatusUnprocessableEntity, message, word, meaning, person)
+			w.renderIndexError(rw, r, http.StatusUnprocessableEntity, message, word, meaning, person, tagIDs)
 		}
 		return
 	}
@@ -716,7 +819,7 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 		if isHTMX {
 			w.renderFormError(rw, message)
 		} else {
-			w.renderIndexError(rw, r, http.StatusUnprocessableEntity, message, word, meaning, person)
+			w.renderIndexError(rw, r, http.StatusUnprocessableEntity, message, word, meaning, person, tagIDs)
 		}
 		return
 	}
@@ -729,7 +832,7 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 			if isHTMX {
 				w.renderFormError(rw, message)
 			} else {
-				w.renderIndexError(rw, r, http.StatusConflict, message, word, meaning, person)
+				w.renderIndexError(rw, r, http.StatusConflict, message, word, meaning, person, tagIDs)
 			}
 			return
 		}
@@ -737,6 +840,13 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 		w.logger.Error("create entry", "error", err)
 		http.Error(rw, "could not add entry", http.StatusInternalServerError)
 		return
+	}
+	if len(tagIDs) > 0 {
+		if err := w.store.SetEntryTags(r.Context(), entry.ID, tagIDs); err != nil {
+			w.logger.Error("assign entry tags", "error", err, "entry_id", entry.ID)
+			http.Error(rw, "could not add entry", http.StatusInternalServerError)
+			return
+		}
 	}
 	w.metrics.IncEntryAddition("created")
 
@@ -809,6 +919,9 @@ func (w *Web) buildPage(r *http.Request) (pageData, error) {
 		OGType:      "website",
 		OGImage:     w.absoluteURL(r, ogDefaultPath),
 		OGImageAlt:  "vanDyke — the LANCo misspelling ledger",
+	}
+	if err := w.fillDialog(r.Context(), &data, nil); err != nil {
+		return pageData{}, err
 	}
 	if hasListingParams(r) {
 		// A filtered or paginated URL must not compete with the canonical
@@ -1289,7 +1402,7 @@ func (w *Web) renderFormError(rw http.ResponseWriter, message string) {
 	w.render(rw, http.StatusOK, "form-error", message)
 }
 
-func (w *Web) renderIndexError(rw http.ResponseWriter, r *http.Request, status int, message, word, meaning, person string) {
+func (w *Web) renderIndexError(rw http.ResponseWriter, r *http.Request, status int, message, word, meaning, person string, tags []int64) {
 	page, err := w.buildPage(r)
 	if err != nil {
 		w.renderInternalError(rw, err)
@@ -1300,6 +1413,7 @@ func (w *Web) renderIndexError(rw http.ResponseWriter, r *http.Request, status i
 	page.FormWord = word
 	page.FormMeaning = meaning
 	page.FormPerson = person
+	page.TagOptions = selectTagOptions(page.TagOptions, tags)
 	w.render(rw, status, "base", page)
 }
 

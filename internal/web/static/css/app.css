@@ -981,10 +981,17 @@ button {
   font-weight: 620;
   letter-spacing: 0.015em;
   line-height: 1.5;
+  text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: baseline;
+}
+
+a.person-chip:hover,
+a.person-chip:focus-visible {
+  border-color: color-mix(in srgb, var(--teal) 55%, var(--rule));
+  background: color-mix(in srgb, var(--teal) 14%, transparent);
 }
 
 .person-chip::before {

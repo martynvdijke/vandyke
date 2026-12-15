@@ -164,6 +164,10 @@ func (w *Web) handleWords(rw http.ResponseWriter, r *http.Request) {
 	if page < pages {
 		data.NextURL = wordsPageURL(active, page+1)
 	}
+	if err := w.fillDialog(r.Context(), &data.pageData, nil); err != nil {
+		w.renderInternalError(rw, err)
+		return
+	}
 	w.render(rw, http.StatusOK, "words-page", data)
 }
 

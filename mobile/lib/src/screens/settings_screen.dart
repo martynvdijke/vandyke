@@ -8,6 +8,13 @@ import '../theme/theme_controller.dart';
 import '../widgets/common.dart';
 import 'setup_screen.dart';
 
+/// The app version, passed by the Flutter tool from pubspec.yaml; the
+/// fallback matches the current pubspec version for development runs.
+const String _appVersion = String.fromEnvironment(
+  'FLUTTER_BUILD_NAME',
+  defaultValue: '1.12.19',
+);
+
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -208,7 +215,7 @@ class SettingsScreen extends ConsumerWidget {
                   const SizedBox(height: 4),
                   Text(
                     'A pocket field guide to the many ways the name gets '
-                    'misspelled. Version 0.1.0.',
+                    'misspelled. Version $_appVersion.',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),

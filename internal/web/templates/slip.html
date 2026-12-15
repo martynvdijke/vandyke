@@ -9,7 +9,7 @@
       {{if .Slip.Entry.Word}}<p class="slip-word">{{.Slip.Entry.Word}}</p>{{else}}<p class="slip-word slip-word-photo">Photo entry</p>{{end}}
       {{if .Slip.Entry.Meaning}}<p class="slip-meaning"><span class="arrow" aria-hidden="true">→</span> <span class="right">{{.Slip.Entry.Meaning}}</span></p>{{end}}
       <p class="slip-meta">
-        {{if .Slip.Entry.Person}}<span class="person-chip">{{.Slip.Entry.Person}}</span>{{end}}
+        {{if .Slip.Entry.Person}}<a class="person-chip" href="{{personPath .Slip.Entry.Person}}">{{.Slip.Entry.Person}}</a>{{end}}
         <a class="slip-link" href="/e/{{.Slip.Entry.ID}}">Open entry {{entryNo .Slip.Entry.ID}} <span aria-hidden="true">→</span></a>
       </p>
     </div>

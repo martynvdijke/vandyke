@@ -19,14 +19,19 @@ func (w *Web) handleTagsIndex(rw http.ResponseWriter, r *http.Request) {
 		w.renderInternalError(rw, err)
 		return
 	}
-	w.render(rw, http.StatusOK, "tags-page", pageData{
+	data := pageData{
 		Umami:        w.umami(),
 		Tags:         tags,
 		Title:        "Tags · vanDyke",
 		Description:  "The curated vocabulary of the vanDyke misspelling ledger: every kind of slip, with the number of entries that carry it.",
 		CanonicalURL: w.absoluteURL(r, "/tags"),
 		Year:         time.Now().Year(),
-	})
+	}
+	if err := w.fillDialog(r.Context(), &data, nil); err != nil {
+		w.renderInternalError(rw, err)
+		return
+	}
+	w.render(rw, http.StatusOK, "tags-page", data)
 }
 
 // handleTagPage renders the ledger filtered to one tag. An unknown slug is a
@@ -54,7 +59,7 @@ func (w *Web) handleTagPage(rw http.ResponseWriter, r *http.Request) {
 	if ledger.Total == 0 {
 		description = fmt.Sprintf("No live entry currently carries the %s tag in the LANCo misspelling ledger.", tag.Name)
 	}
-	w.render(rw, http.StatusOK, "tag-page", pageData{
+	data := pageData{
 		Umami:         w.umami(),
 		Ledger:        ledger,
 		Tag:           tag,
@@ -63,5 +68,10 @@ func (w *Web) handleTagPage(rw http.ResponseWriter, r *http.Request) {
 		Description:   description,
 		CanonicalURL:  w.absoluteURL(r, "/tags/"+tag.Slug),
 		Year:          time.Now().Year(),
-	})
+	}
+	if err := w.fillDialog(r.Context(), &data, nil); err != nil {
+		w.renderInternalError(rw, err)
+		return
+	}
+	w.render(rw, http.StatusOK, "tag-page", data)
 }

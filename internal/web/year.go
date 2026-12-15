@@ -76,7 +76,12 @@ func (w *Web) handleYearReview(rw http.ResponseWriter, r *http.Request) {
 		rw.WriteHeader(http.StatusNotModified)
 		return
 	}
-	w.render(rw, http.StatusOK, "year", buildYearReviewPage(w, r, review))
+	data := buildYearReviewPage(w, r, review)
+	if err := w.fillDialog(r.Context(), &data.pageData, nil); err != nil {
+		w.renderInternalError(rw, err)
+		return
+	}
+	w.render(rw, http.StatusOK, "year", data)
 }
 
 // parseYearSegment accepts exactly four digits, so /y/24 and /y/abcd are

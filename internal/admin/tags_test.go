@@ -221,10 +221,10 @@ func TestAdminEntryTagAssignment(t *testing.T) {
 		t.Fatalf("entry.tags audit = %+v", assignment)
 	}
 
-	// The ledger row renders one chip per tag, each linking to the filter.
+	// The ledger row renders one chip per tag, each linking to its canonical tag page.
 	_, ledger := get(t, client, srv.URL+"/entries?tag=typo")
 	for _, slug := range []string{"typo", "misheard"} {
-		if !strings.Contains(ledger, `href="/entries?tag=`+slug+`"`) {
+		if !strings.Contains(ledger, `href="/tags/`+slug+`"`) {
 			t.Errorf("ledger row has no %s chip", slug)
 		}
 	}

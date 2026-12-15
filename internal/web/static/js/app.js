@@ -263,6 +263,49 @@
       }, 5800);
     });
 
+    /* add-entry form errors: clear on edit and flag the field the server named */
+    var errorDialog = document.getElementById("add-dialog");
+    function clearFormError() {
+      if (!errorDialog) return;
+      var box = errorDialog.querySelector("#form-error");
+      if (box) box.textContent = "";
+      errorDialog.querySelectorAll("[aria-invalid]").forEach(function (field) {
+        field.removeAttribute("aria-invalid");
+      });
+    }
+    function markFormError() {
+      if (!errorDialog) return;
+      var box = errorDialog.querySelector("#form-error");
+      if (!box) return;
+      errorDialog.querySelectorAll("[aria-invalid]").forEach(function (field) {
+        field.removeAttribute("aria-invalid");
+      });
+      var message = (box.textContent || "").toLowerCase();
+      if (!message.trim()) return;
+      var fieldName = "";
+      if (message.indexOf("already in the ledger") !== -1) fieldName = "word";
+      else if (message.indexOf("word") !== -1) fieldName = "word";
+      else if (message.indexOf("meaning") !== -1) fieldName = "meaning";
+      else if (message.indexOf("person") !== -1) fieldName = "person";
+      else if (message.indexOf("photo") !== -1) fieldName = "photo";
+      if (!fieldName) return;
+      var field = errorDialog.querySelector('[name="' + fieldName + '"]');
+      if (field) field.setAttribute("aria-invalid", "true");
+    }
+    if (errorDialog) {
+      var errorForm = errorDialog.querySelector("form");
+      if (errorForm) {
+        errorForm.addEventListener("input", clearFormError);
+        errorForm.addEventListener("change", clearFormError);
+      }
+      markFormError();
+    }
+    ["htmx:afterSwap", "htmx:afterSettle"].forEach(function (name) {
+      document.body.addEventListener(name, function () {
+        markFormError();
+      });
+    });
+
     /* add-entry flow */
     document.body.addEventListener("entryAdded", function (event) {
       var detail = event.detail || {};

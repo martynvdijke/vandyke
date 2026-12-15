@@ -24,7 +24,10 @@
       </label>
       <label class="field">
         <span class="field-label">Who said it <span class="field-optional">optional</span></span>
-        <input type="text" name="person" maxlength="100" placeholder="bv. M. van Dijke" autocomplete="off" value="{{.FormPerson}}" aria-describedby="person-hint">
+        <input type="text" name="person" maxlength="100" placeholder="bv. M. van Dijke" autocomplete="off" list="person-options" value="{{.FormPerson}}" aria-describedby="person-hint">
+        <datalist id="person-options">
+          {{range .DialogPersons}}<option value="{{.}}"></option>{{end}}
+        </datalist>
         <span id="person-hint" class="field-hint">Leave blank for an anonymous slip.</span>
       </label>
       <label class="field">
@@ -32,6 +35,19 @@
         <input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp" capture="environment" aria-describedby="photo-hint">
         <span id="photo-hint" class="field-hint">JPEG, PNG, GIF or WebP, up to 10&nbsp;MB. With a photo the text fields may be left empty.</span>
       </label>
+      {{if .TagOptions}}
+      <fieldset class="tag-fieldset">
+        <legend class="field-label">Tags <span class="field-optional">optional</span></legend>
+        <div class="tag-options">
+          {{range .TagOptions}}
+          <label class="filter-toggle tag-option">
+            <input type="checkbox" name="tags" value="{{.ID}}"{{if .Selected}} checked{{end}}>
+            <span class="tag-chip"><span class="tag-dot" style="background-color:{{.Color}}" aria-hidden="true"></span>{{.Name}}</span>
+          </label>
+          {{end}}
+        </div>
+      </fieldset>
+      {{end}}
       <div id="photo-preview" class="photo-preview" hidden>
         <img id="photo-preview-img" alt="Selected photo preview">
       </div>

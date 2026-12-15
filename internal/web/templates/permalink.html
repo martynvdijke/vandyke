@@ -41,6 +41,7 @@
         <a class="nav-link" href="/">The ledger</a>
         <a class="nav-link" href="/words">Words</a>
         <a class="nav-link" href="/photos">Photos</a>
+        <a class="nav-link" href="/tags">Tags</a>
         <button class="nav-link theme-toggle" type="button" data-theme-toggle aria-label="Switch colour theme" aria-pressed="false">
           <span class="theme-dot" aria-hidden="true"></span>
         </button>
@@ -53,8 +54,8 @@
       <p class="eyebrow">Entry {{entryNo .Entry.ID}}{{if .IsSlip}} <span class="slip-badge">Slip of the day</span>{{end}}</p>
       {{if .Entry.Word}}<h1 class="permalink-word">{{.Entry.Word}}</h1>{{else}}<h1 class="permalink-word permalink-word-photo">Photo entry</h1>{{end}}
       {{if .Entry.Meaning}}<p class="permalink-meaning"><span class="arrow" aria-hidden="true">→</span> {{.Entry.Meaning}}</p>{{end}}
-      {{if .Entry.Person}}<p class="permalink-person"><span class="person-chip">{{.Entry.Person}}</span></p>{{end}}
-      {{if .Tags}}<p class="permalink-tags">{{range .Tags}}<a class="tag-chip" href="/entries?tag={{.Slug}}">{{.Name}}</a>{{end}}</p>{{end}}
+      {{if .Entry.Person}}<p class="permalink-person"><a class="person-chip" href="{{personPath .Entry.Person}}">{{.Entry.Person}}</a></p>{{end}}
+      {{if .Tags}}<p class="permalink-tags">{{range .Tags}}<a class="tag-chip" href="/tags/{{.Slug}}">{{.Name}}</a>{{end}}</p>{{end}}
       {{if .Entry.PhotoURL}}
       <figure class="permalink-photo">
         <a href="{{.Entry.PhotoURL}}?size=display" target="_blank" rel="noopener">

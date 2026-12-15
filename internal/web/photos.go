@@ -93,6 +93,10 @@ func (w *Web) handlePhotos(rw http.ResponseWriter, r *http.Request) {
 		w.render(rw, http.StatusOK, "photos-batch", data)
 		return
 	}
+	if err := w.fillDialog(r.Context(), &data.pageData, nil); err != nil {
+		w.renderInternalError(rw, err)
+		return
+	}
 	w.render(rw, http.StatusOK, "photos-page", data)
 }
 

@@ -7,6 +7,7 @@
         <a class="nav-link" href="/stats">Stats</a>
         <a class="nav-link" href="/words">Words</a>
         <a class="nav-link" href="/photos">Photos</a>
+        <a class="nav-link" href="/tags">Tags</a>
         <a class="nav-link nav-link-muted" href="/api/v1/entries">API</a>
         <a class="nav-link nav-link-muted nav-link-signin" href="/admin/login">Sign in</a>
       </nav>
@@ -223,7 +224,7 @@
             {{if .Meaning}}<span class="recent-arrow" aria-hidden="true">→</span><span class="recent-meaning">{{.Meaning}}</span>{{end}}
           </a>
           <span class="recent-meta">
-            {{if .Person}}<span class="person-chip">{{.Person}}</span>{{end}}
+            {{if .Person}}<a class="person-chip" href="{{personPath .Person}}">{{.Person}}</a>{{end}}
             <time class="recent-date" datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z"}}">{{.CreatedAt.Format "02 Jan"}}</time>
           </span>
         </li>
