@@ -1,3 +1,10 @@
+# [1.13.0](https://github.com/martynvdijke/vandyke/compare/v1.12.24...v1.13.0) (2026-12-15)
+
+
+### Features
+
+* **web:** add tags, person links and shared version display ([4d40013](https://github.com/martynvdijke/vandyke/commit/4d40013070eb8421ff3ff6f5c8c9fd330b1d611c))
+
 ## [1.12.24](https://github.com/martynvdijke/vandyke/compare/v1.12.23...v1.12.24) (2026-12-14)
 
 ## [1.12.23](https://github.com/martynvdijke/vandyke/compare/v1.12.22...v1.12.23) (2026-12-14)
