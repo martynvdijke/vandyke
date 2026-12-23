@@ -62,10 +62,11 @@ class NotificationController extends Notifier<NotificationState> {
 
   PushService get _service => ref.read(pushServiceProvider);
 
-  /// Asks the server whether push is configured and reads the saved choice.
-  /// Any failure leaves the toggle hidden rather than raising an error.
+  /// Asks the server whether push is configured and applies the saved choice
+  /// (auto-enabling a device that never chose). Any failure leaves the toggle
+  /// hidden rather than raising an error.
   Future<void> refresh() async {
-    await _service.prepare();
+    await _service.ensureEnabled();
     final config = await _service.fetchConfig();
     final available = config?.usable ?? false;
     final enabled = available && await _service.isEnabled(config: config);

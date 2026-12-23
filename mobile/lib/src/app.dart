@@ -68,11 +68,18 @@ class _VandykeAppState extends ConsumerState<VandykeApp> {
     super.dispose();
   }
 
-  /// Connects to the notification streams of the current push service.
+  /// Connects to the notification streams of the current push service once
+  /// the server is ready.
   ///
-  /// Firebase is only started when the device already had notifications on, so
-  /// an unconfigured server leaves the streams silent and never blocks startup.
+  /// A device that never chose is auto-enabled (which asks the system for
+  /// permission), an explicit opt-out is left alone, and an unconfigured
+  /// server leaves the streams silent and never blocks startup.
   Future<void> _startPush() async {
+    // Calls made while the server is still loading are queued by the ready
+    // listener in build, which starts push once the ledger address is known.
+    if (ref.read(serverControllerProvider).status != ServerStatus.ready) {
+      return;
+    }
     final service = ref.read(pushServiceProvider);
     if (identical(service, _pushService) || identical(service, _pushStarting)) {
       return;
@@ -80,7 +87,7 @@ class _VandykeAppState extends ConsumerState<VandykeApp> {
     _pushStarting = service;
     await _foregroundSubscription?.cancel();
     await _openedSubscription?.cancel();
-    await service.prepare();
+    await service.ensureEnabled();
     if (!mounted) return;
     if (identical(ref.read(pushServiceProvider), service)) {
       _pushService = service;
@@ -166,7 +173,10 @@ class _VandykeAppState extends ConsumerState<VandykeApp> {
     final server = ref.watch(serverControllerProvider);
     final mode = ref.watch(themeControllerProvider);
     ref.listen(serverControllerProvider, (previous, next) {
-      if (next.status == ServerStatus.ready) _routePending();
+      if (next.status == ServerStatus.ready) {
+        _routePending();
+        unawaited(_startPush());
+      }
     });
     ref.listen(pushServiceProvider, (previous, next) {
       if (!identical(previous, next)) unawaited(_startPush());
