@@ -1,3 +1,15 @@
+# [1.14.0](https://github.com/martynvdijke/vandyke/compare/v1.13.4...v1.14.0) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ci:** do not block release on TRMNL plugin push ([99d9f34](https://github.com/martynvdijke/vandyke/commit/99d9f345b4b144ae0a49a9e9eb0676159f86d02d))
+
+
+### Features
+
+* **mobile:** auto-enable push once ready while honoring opt-out ([#63](https://github.com/martynvdijke/vandyke/issues/63)) ([a63e691](https://github.com/martynvdijke/vandyke/commit/a63e691c98fa3c332da3a0b21a669ea840f80312))
+
 ## [1.13.4](https://github.com/martynvdijke/vandyke/compare/v1.13.3...v1.13.4) (2026-12-21)
 
 ## [1.13.3](https://github.com/martynvdijke/vandyke/compare/v1.13.2...v1.13.3) (2026-12-19)
