@@ -16,6 +16,7 @@ import (
 	"vandyke.thor.edu/vandyke/internal/config"
 	"vandyke.thor.edu/vandyke/internal/httpapi"
 	"vandyke.thor.edu/vandyke/internal/httpx"
+	"vandyke.thor.edu/vandyke/internal/mcp"
 	"vandyke.thor.edu/vandyke/internal/media"
 	"vandyke.thor.edu/vandyke/internal/metrics"
 	"vandyke.thor.edu/vandyke/internal/notify"
@@ -105,8 +106,11 @@ func run() error {
 		return fmt.Errorf("admin: %w", err)
 	}
 
+	mcpServer := mcp.New(st, cfg.MCPToken, logger)
+
 	mux := http.NewServeMux()
 	api.Register(mux)
+	mcpServer.Register(mux)
 	ui.Register(mux)
 	adminUI.Register(mux)
 
@@ -137,6 +141,7 @@ func run() error {
 			"umami", settingsStore.Current().Enabled(),
 			"webhook", settingsStore.CurrentWebhook().Enabled(),
 			"metrics_token", cfg.MetricsToken != "",
+			"mcp_token", mcpServer.Enabled(),
 			"admin_setup_token", cfg.AdminSetupToken != "",
 			"oidc", cfg.OIDC.Enabled(),
 			"public_base_url", cfg.PublicBaseURL,

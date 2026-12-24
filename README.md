@@ -138,6 +138,7 @@ Compose). See [`.env.example`](.env.example).
 | `LEDGER_WEBHOOK_URL` | *(empty)* | Legacy single webhook target, used only while no persisted endpoint is enabled. Prefer `/admin/webhooks`. Empty disables the legacy path. |
 | `LEDGER_WEBHOOK_SECRET` | *(empty)* | Legacy HMAC-SHA256 key for `X-VanDyke-Signature`. Empty sends unsigned payloads. |
 | `METRICS_TOKEN` | *(empty)* | When set, `GET /metrics` requires `Authorization: Bearer <token>` and returns 401 otherwise. `/readyz` is never gated. |
+| `VANDYKE_MCP_TOKEN` | *(empty)* | Bearer token for the read-only MCP server at `POST /api/mcp`. When empty the endpoint refuses every request with 401. |
 | `ADMIN_SETUP_TOKEN` | *(empty)* | Optional token required by `/admin/setup`. Without it the first visitor can claim a fresh instance. |
 | `ADMIN_LOGIN_RATE_PER_MINUTE` | `10` | Login attempts allowed per IP per minute. |
 | `ADMIN_LOGIN_RATE_BURST` | `5` | Short-term login burst allowance per IP. |
@@ -208,6 +209,68 @@ return `photo_url` when they have a photo. Duplicate submissions are rejected:
 the unique index on `(word, meaning)` compares case-insensitively (migration
 `007_dedupe_entries.sql`), so adding an existing pair answers `409
 duplicate_entry` from the API and `409` with a form error from the web UI.
+
+## MCP server
+
+vanDyke exposes a read-only [Model Context Protocol](https://modelcontextprotocol.io/)
+server over Streamable HTTP at `POST /api/mcp`. It speaks JSON-RPC 2.0 and
+serves only public dictionary data — entries, words, persons and stats. Admin
+accounts, sessions, audit records and settings are never reachable through it.
+
+Authentication is bearer-only:
+
+```
+Authorization: Bearer <VANDYKE_MCP_TOKEN>
+```
+
+Set `VANDYKE_MCP_TOKEN` in the environment. The comparison is constant-time and
+only the `Authorization: Bearer` header is accepted — browser cookies, CSRF
+tokens and OIDC sessions do not authenticate this endpoint. When the variable
+is empty the endpoint is disabled and answers `401` with
+`WWW-Authenticate: Bearer`. Only `POST` is allowed; other methods answer `405`
+with `Allow: POST`. Requests over 4 MiB are rejected with `413`, and no
+response is cached (`Cache-Control: no-store`, `MCP-Protocol-Version` echoed).
+
+Available tools:
+
+| Tool | Description |
+| --- | --- |
+| `list_entries` | Search, filter (person, tag, year, photo), sort and paginate live slips |
+| `get_entry` | One live slip by id with its photo URL when present |
+| `list_words` | A–Z dictionary of distinct misspellings with counts and dates |
+| `list_persons` | Attributed persons with live entry counts |
+| `get_stats` | Ledger totals, entries by year and the busiest persons |
+| `random_entry` | One random live slip, optionally filtered by person or photo |
+
+Every tool accepts a clamped `limit` (entries default 20, max 100; lists default
+100, max 500) plus `offset` for the paged tools, and returns both a JSON text
+block and `structuredContent`.
+
+Example OpenCode remote MCP configuration:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "vandyke": {
+        "type": "remote",
+        "url": "https://vandyke.vandijke.xyz/api/mcp",
+        "headers": {
+          "Authorization": "Bearer {env:VANDYKE_MCP_TOKEN}"
+        },
+        "oauth": false,
+        "disabled": false,
+        "codemode": false
+      }
+    }
+  }
+}
+```
+
+Set `VANDYKE_MCP_TOKEN` in the environment OpenCode runs in (or replace the
+header with `Bearer {file:/root/.config/opencode/secrets/vandyke_mcp_token}` and
+keep that file readable only by its owner). Keep the token out of version
+control.
 
 ## Search
 
