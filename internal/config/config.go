@@ -86,6 +86,7 @@ type Config struct {
 	AdminLoginRateBurst     int
 	PublicBaseURL           string
 	MetricsToken            string
+	MCPToken                string
 	Umami                   Umami
 	Webhook                 Webhook
 	OIDC                    OIDC
@@ -99,6 +100,7 @@ func Load() (Config, error) {
 		DBPath:          getenv("DB_PATH", "./data/vandyke.db"),
 		AdminSetupToken: os.Getenv("ADMIN_SETUP_TOKEN"),
 		MetricsToken:    strings.TrimSpace(os.Getenv("METRICS_TOKEN")),
+		MCPToken:        strings.TrimSpace(os.Getenv("VANDYKE_MCP_TOKEN")),
 		Umami: Umami{
 			URL:       os.Getenv("UMAMI_URL"),
 			WebsiteID: os.Getenv("UMAMI_WEBSITE_ID"),
