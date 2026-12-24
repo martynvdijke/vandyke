@@ -1,3 +1,10 @@
+# [1.15.0](https://github.com/martynvdijke/vandyke/compare/v1.14.0...v1.15.0) (2026-12-24)
+
+
+### Features
+
+* **mcp:** add read-only MCP server ([#65](https://github.com/martynvdijke/vandyke/issues/65)) ([3b9702e](https://github.com/martynvdijke/vandyke/commit/3b9702e6c238da5d2fb0132080cf52f19c6fc14c))
+
 # [1.14.0](https://github.com/martynvdijke/vandyke/compare/v1.13.4...v1.14.0) (2026-12-23)
 
 
