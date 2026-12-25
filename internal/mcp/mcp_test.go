@@ -3,12 +3,18 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -557,5 +563,468 @@ func TestMCP_Errors(t *testing.T) {
 	}
 	if env := decodeEnvelope(t, bigRec); env.Error == nil || env.Error.Message == "" {
 		t.Errorf("oversized body: expected JSON-RPC error, got %s", bigRec.Body.String())
+	}
+}
+
+func makePNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for y := 0; y < 4; y++ {
+		for x := 0; x < 4; x++ {
+			img.Set(x, y, color.RGBA{R: 180, G: 60, B: 60, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png encode: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func auditActions(t *testing.T, st *store.Store, action string) []store.AuditEntry {
+	t.Helper()
+	page, err := st.ListAudit(t.Context(), store.AuditFilter{Action: action, PerPage: 200})
+	if err != nil {
+		t.Fatalf("ListAudit %s: %v", action, err)
+	}
+	return page.Entries
+}
+
+func TestMCP_WriteToolsListedAndScoped(t *testing.T) {
+	fx := newFixture(t)
+	rec := postRaw(t, fx.mux, http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Bearer "+testToken)
+	env := decodeEnvelope(t, rec)
+	if env.Error != nil {
+		t.Fatalf("tools/list RPC error: %+v", env.Error)
+	}
+	var list struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(env.Result, &list); err != nil {
+		t.Fatalf("decode tools/list: %v", err)
+	}
+	names := map[string]bool{}
+	for _, tool := range list.Tools {
+		names[tool.Name] = true
+	}
+	for _, want := range []string{
+		"list_entries", "get_entry", "list_words", "list_persons", "get_stats", "random_entry",
+		"create_entry", "update_entry", "delete_entries", "restore_entries", "create_tag", "update_tag",
+	} {
+		if !names[want] {
+			t.Errorf("tools/list missing %s", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"purge_entries", "purge", "delete_tag", "create_admin", "update_admin", "delete_admin",
+		"update_settings", "create_webhook", "update_webhook", "delete_webhook", "create_token",
+		"delete_session", "push_device", "import", "export",
+	} {
+		if names[forbidden] {
+			t.Errorf("tools/list must not expose owner/privileged tool %s", forbidden)
+		}
+	}
+	if len(list.Tools) != 12 {
+		t.Errorf("tools/list count = %d, want 12", len(list.Tools))
+	}
+
+	// Every write tool requires the bearer token; cookies never authenticate.
+	for _, name := range []string{"create_entry", "update_entry", "delete_entries", "restore_entries", "create_tag", "update_tag"} {
+		body := map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": map[string]any{}},
+		}
+		b, _ := json.Marshal(body)
+		rec := postRaw(t, fx.mux, http.MethodPost, string(b), "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s without token: expected 401, got %d", name, rec.Code)
+		}
+	}
+}
+
+func TestMCP_CreateEntry(t *testing.T) {
+	fx := newFixture(t)
+	tags, err := fx.store.ListTags(t.Context())
+	if err != nil {
+		t.Fatalf("ListTags: %v", err)
+	}
+	if len(tags) < 2 {
+		t.Fatalf("expected seeded tags, got %d", len(tags))
+	}
+	tagA, tagB := tags[0].ID, tags[1].ID
+
+	// Success with tags and a photo.
+	photoB64 := base64.StdEncoding.EncodeToString(makePNG(t))
+	out, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{
+		"word": "recieve", "meaning": "receive", "person": "Alice",
+		"tag_ids": []int64{tagA, tagB}, "photo_base64": photoB64,
+	})
+	if isErr {
+		t.Fatalf("create_entry error: %s", text)
+	}
+	entry := out["entry"].(map[string]any)
+	id := num(entry["id"])
+	if id <= 0 || entry["word"] != "recieve" || entry["meaning"] != "receive" || entry["person"] != "Alice" {
+		t.Fatalf("unexpected created entry: %+v", entry)
+	}
+	if entry["photo_url"] == "" || entry["photo_url"] == nil {
+		t.Errorf("expected photo_url on created entry: %+v", entry)
+	}
+	if got := len(mapSlice(t, out["tags"])); got != 2 {
+		t.Errorf("created entry tags = %d, want 2", got)
+	}
+	// Store persisted entry, photo and tags.
+	stored, err := fx.store.GetEntry(t.Context(), int64(id))
+	if err != nil || stored.Word != "recieve" || stored.PhotoURL == "" {
+		t.Fatalf("stored entry = %+v, %v", stored, err)
+	}
+	entryTags, err := fx.store.EntryTags(t.Context(), int64(id))
+	if err != nil || len(entryTags) != 2 {
+		t.Fatalf("stored tags = %+v, %v", entryTags, err)
+	}
+	// Audit row written as mcp actor.
+	audits := auditActions(t, fx.store, "entry.create")
+	foundAudit := false
+	for _, a := range audits {
+		if a.Subject == strconv.FormatInt(int64(id), 10) && a.ActorName == "mcp" && a.Detail == "word=recieve" {
+			foundAudit = true
+		}
+	}
+	if !foundAudit {
+		t.Errorf("missing entry.create audit row for id %d: %+v", id, audits)
+	}
+
+	// Missing word/meaning validation.
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": "only"}); !isErr || !strings.Contains(text, "meaning is required") {
+		t.Errorf("missing meaning: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": "  ", "meaning": "x"}); !isErr || !strings.Contains(text, "word is required") {
+		t.Errorf("missing word: isErr=%v text=%q", isErr, text)
+	}
+	// Duplicate rejected.
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": "recieve", "meaning": "receive"}); !isErr || !strings.Contains(strings.ToLower(text), "already exists") {
+		t.Errorf("duplicate: isErr=%v text=%q", isErr, text)
+	}
+	// Too-long fields rejected.
+	longWord := strings.Repeat("a", store.MaxWordLen+1)
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": longWord, "meaning": "x"}); !isErr || !strings.Contains(text, "word must be at most") {
+		t.Errorf("long word: isErr=%v text=%q", isErr, text)
+	}
+	longPerson := strings.Repeat("p", store.MaxPersonLen+1)
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": "w", "meaning": "m", "person": longPerson}); !isErr || !strings.Contains(text, "person must be at most") {
+		t.Errorf("long person: isErr=%v text=%q", isErr, text)
+	}
+	// Bad tag ids rejected before write.
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": "w2", "meaning": "m2", "tag_ids": []int64{0}}); !isErr || !strings.Contains(text, "positive") {
+		t.Errorf("invalid tag id: isErr=%v text=%q", isErr, text)
+	}
+	// Bad photo base64 and non-image bytes rejected.
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": "w3", "meaning": "m3", "photo_base64": "not-base64!!!"}); !isErr || !strings.Contains(text, "base64") {
+		t.Errorf("bad base64: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": "w4", "meaning": "m4", "photo_base64": base64.StdEncoding.EncodeToString([]byte("not an image"))}); !isErr || !strings.Contains(text, "JPEG") {
+		t.Errorf("non-image: isErr=%v text=%q", isErr, text)
+	}
+	// Strict arguments: unknown field and wrong type become tool errors.
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": "w5", "meaning": "m5", "owner": true}); !isErr || !strings.Contains(text, "unknown field") {
+		t.Errorf("unknown arg: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{"word": 42, "meaning": "m"}); !isErr || !strings.Contains(text, "invalid tool arguments") {
+		t.Errorf("wrong type: isErr=%v text=%q", isErr, text)
+	}
+	// Nothing from failed attempts was persisted.
+	out, isErr, text = callTool(t, fx.mux, "list_entries", map[string]any{"search": "w2"})
+	if isErr {
+		t.Fatalf("list_entries search: %s", text)
+	}
+	if got := len(mapSlice(t, out["entries"])); got != 0 {
+		t.Errorf("failed create persisted %d entries", got)
+	}
+}
+
+func TestMCP_UpdateEntry(t *testing.T) {
+	fx := newFixture(t)
+	tags, err := fx.store.ListTags(t.Context())
+	if err != nil || len(tags) < 2 {
+		t.Fatalf("ListTags: %v (%d)", err, len(tags))
+	}
+	tagA, tagB := tags[0].ID, tags[1].ID
+	created, err := fx.store.CreateEntry(t.Context(), "orig", "meaning", "Original Person", nil)
+	if err != nil {
+		t.Fatalf("CreateEntry: %v", err)
+	}
+	if err := fx.store.SetEntryTags(t.Context(), created.ID, []int64{tagA}); err != nil {
+		t.Fatalf("SetEntryTags: %v", err)
+	}
+
+	// Partial update changes only supplied fields and preserves tags when tag_ids omitted.
+	out, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "word": "updated"})
+	if isErr {
+		t.Fatalf("update_entry error: %s", text)
+	}
+	entry := out["entry"].(map[string]any)
+	if entry["word"] != "updated" || entry["meaning"] != "meaning" || entry["person"] != "Original Person" {
+		t.Fatalf("partial update = %+v", entry)
+	}
+	if got := len(mapSlice(t, out["tags"])); got != 1 {
+		t.Errorf("tags preserved when omitted: got %d, want 1", got)
+	}
+	if audits := auditActions(t, fx.store, "entry.update"); len(audits) == 0 || !strings.Contains(audits[0].Detail, "word") {
+		t.Errorf("missing entry.update audit: %+v", audits)
+	}
+
+	// tag_ids replaces the complete tag set; empty clears.
+	out, isErr, text = callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "tag_ids": []int64{tagB}})
+	if isErr {
+		t.Fatalf("update tags error: %s", text)
+	}
+	tagList := mapSlice(t, out["tags"])
+	if len(tagList) != 1 || int64(num(tagList[0]["id"])) != tagB {
+		t.Errorf("tag replacement = %+v, want only %d", tagList, tagB)
+	}
+	out, isErr, text = callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "tag_ids": []int64{}})
+	if isErr {
+		t.Fatalf("clear tags error: %s", text)
+	}
+	if got := len(mapSlice(t, out["tags"])); got != 0 {
+		t.Errorf("clear tags: got %d, want 0", got)
+	}
+	if audits := auditActions(t, fx.store, "entry.tags"); len(audits) < 3 || audits[0].Detail != "tags=" {
+		t.Errorf("entry.tags audit = %+v", audits)
+	}
+
+	// Date update preserves time-of-day and date.
+	out, isErr, text = callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "created_at": "2020-02-03"})
+	if isErr {
+		t.Fatalf("update date error: %s", text)
+	}
+	if got := out["entry"].(map[string]any)["created_at"].(string); !strings.HasPrefix(got, "2020-02-03T") {
+		t.Errorf("created_at = %q, want 2020-02-03 prefix", got)
+	}
+
+	// Photo add then remove.
+	photoB64 := base64.StdEncoding.EncodeToString(makePNG(t))
+	out, isErr, text = callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "photo_base64": photoB64})
+	if isErr {
+		t.Fatalf("update photo error: %s", text)
+	}
+	if out["entry"].(map[string]any)["photo_url"] == nil {
+		t.Errorf("photo_url missing after photo update: %+v", out["entry"])
+	}
+	out, isErr, text = callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "remove_photo": true})
+	if isErr {
+		t.Fatalf("remove photo error: %s", text)
+	}
+	if _, ok := out["entry"].(map[string]any)["photo_url"]; ok {
+		t.Errorf("photo_url still present after removal: %+v", out["entry"])
+	}
+	if _, err := fx.store.GetEntryPhoto(t.Context(), created.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("photo still stored after removal: %v", err)
+	}
+	// Conflict between photo and remove.
+	if _, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "photo_base64": photoB64, "remove_photo": true}); !isErr || !strings.Contains(text, "choose either") {
+		t.Errorf("photo+remove conflict: isErr=%v text=%q", isErr, text)
+	}
+	// Validation and not-found errors.
+	if _, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID}); !isErr || !strings.Contains(text, "no fields") {
+		t.Errorf("no fields: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "created_at": "03-02-2020"}); !isErr || !strings.Contains(text, "YYYY-MM-DD") {
+		t.Errorf("bad date: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "word": "  ", "meaning": ""}); !isErr || !strings.Contains(text, "word is required") {
+		t.Errorf("empty fields: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "word": "zzqwerty", "meaning": "zz correction"}); !isErr || !strings.Contains(strings.ToLower(text), "already exists") {
+		t.Errorf("duplicate update: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": 999999, "word": "x"}); !isErr || !strings.Contains(text, "not found") {
+		t.Errorf("missing entry update: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "tag_ids": []int64{-1}}); !isErr || !strings.Contains(text, "positive") {
+		t.Errorf("bad tag id update: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "word": "x", "extra": 1}); !isErr || !strings.Contains(text, "unknown field") {
+		t.Errorf("strict update args: isErr=%v text=%q", isErr, text)
+	}
+
+	// A trashed entry is not updatable through MCP.
+	if _, err := fx.store.SoftDeleteEntries(t.Context(), []int64{created.ID}); err != nil {
+		t.Fatalf("SoftDeleteEntries: %v", err)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_entry", map[string]any{"id": created.ID, "word": "nope"}); !isErr || !strings.Contains(text, "not found") {
+		t.Errorf("update trashed: isErr=%v text=%q", isErr, text)
+	}
+}
+
+func TestMCP_DeleteAndRestoreEntries(t *testing.T) {
+	fx := newFixture(t)
+	out, _, _ := callTool(t, fx.mux, "list_entries", map[string]any{"limit": 10})
+	entries := mapSlice(t, out["entries"])
+	if len(entries) < 2 {
+		t.Fatalf("expected entries, got %d", len(entries))
+	}
+	id1, id2 := int64(num(entries[0]["id"])), int64(num(entries[1]["id"]))
+
+	// Delete two entries.
+	out, isErr, text := callTool(t, fx.mux, "delete_entries", map[string]any{"ids": []int64{id1, id2}})
+	if isErr {
+		t.Fatalf("delete_entries error: %s", text)
+	}
+	if num(out["count"]) != 2 || len(mapSlice(t, out["deleted"])) != 2 {
+		t.Fatalf("delete result = %+v, want 2 deleted", out)
+	}
+	// Deleted entries are no longer live.
+	for _, id := range []int64{id1, id2} {
+		if _, _, text := callTool(t, fx.mux, "get_entry", map[string]any{"id": id}); !strings.Contains(text, "not found") {
+			t.Errorf("deleted entry %d still readable", id)
+		}
+	}
+	// Deleting again changes nothing.
+	out, isErr, text = callTool(t, fx.mux, "delete_entries", map[string]any{"ids": []int64{id1}})
+	if isErr {
+		t.Fatalf("delete again error: %s", text)
+	}
+	if num(out["count"]) != 0 {
+		t.Errorf("second delete count = %v, want 0", out["count"])
+	}
+	// Audit exists.
+	if audits := auditActions(t, fx.store, "entry.delete"); len(audits) < 2 {
+		t.Errorf("entry.delete audits = %+v", audits)
+	}
+
+	// Restore one.
+	out, isErr, text = callTool(t, fx.mux, "restore_entries", map[string]any{"ids": []int64{id1}})
+	if isErr {
+		t.Fatalf("restore_entries error: %s", text)
+	}
+	if num(out["count"]) != 1 || len(mapSlice(t, out["restored"])) != 1 {
+		t.Fatalf("restore result = %+v, want 1 restored", out)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "get_entry", map[string]any{"id": id1}); isErr {
+		t.Errorf("restored entry not readable: %s", text)
+	}
+	// Restoring a live entry is a no-op.
+	out, isErr, text = callTool(t, fx.mux, "restore_entries", map[string]any{"ids": []int64{id1}})
+	if isErr {
+		t.Fatalf("restore live error: %s", text)
+	}
+	if num(out["count"]) != 0 {
+		t.Errorf("restore live count = %v, want 0", out["count"])
+	}
+	if audits := auditActions(t, fx.store, "entry.restore"); len(audits) < 2 {
+		t.Errorf("entry.restore audits = %+v", audits)
+	}
+
+	// Bounds: 0 and 101 ids rejected; non-positive ids rejected; empty rejected.
+	if _, isErr, text := callTool(t, fx.mux, "delete_entries", map[string]any{"ids": []int64{}}); !isErr || !strings.Contains(text, "between 1 and 100") {
+		t.Errorf("empty ids: isErr=%v text=%q", isErr, text)
+	}
+	tooMany := make([]int64, 101)
+	for i := range tooMany {
+		tooMany[i] = int64(i + 1)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "delete_entries", map[string]any{"ids": tooMany}); !isErr || !strings.Contains(text, "between 1 and 100") {
+		t.Errorf("101 ids: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "restore_entries", map[string]any{"ids": tooMany}); !isErr || !strings.Contains(text, "between 1 and 100") {
+		t.Errorf("restore 101 ids: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "delete_entries", map[string]any{"ids": []int64{0}}); !isErr || !strings.Contains(text, "positive") {
+		t.Errorf("zero id: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "restore_entries", map[string]any{"ids": []int64{-5}}); !isErr || !strings.Contains(text, "positive") {
+		t.Errorf("negative id: isErr=%v text=%q", isErr, text)
+	}
+	// Exactly 100 ids accepted by validation (ids that don't exist just change 0).
+	exact := make([]int64, 100)
+	for i := range exact {
+		exact[i] = int64(100000 + i)
+	}
+	if out, isErr, text := callTool(t, fx.mux, "delete_entries", map[string]any{"ids": exact}); isErr || num(out["count"]) != 0 {
+		t.Errorf("100 ids should validate: isErr=%v text=%q out=%+v", isErr, text, out)
+	}
+	// Strict args.
+	if _, isErr, text := callTool(t, fx.mux, "delete_entries", map[string]any{"ids": []int64{id1}, "force": true}); !isErr || !strings.Contains(text, "unknown field") {
+		t.Errorf("strict delete args: isErr=%v text=%q", isErr, text)
+	}
+}
+
+func TestMCP_Tags(t *testing.T) {
+	fx := newFixture(t)
+	out, isErr, text := callTool(t, fx.mux, "create_tag", map[string]any{"name": "Spoonerism", "color": "#AABBCC"})
+	if isErr {
+		t.Fatalf("create_tag error: %s", text)
+	}
+	tag := out["tag"].(map[string]any)
+	tagID := int64(num(tag["id"]))
+	if tag["name"] != "Spoonerism" || tag["slug"] != "spoonerism" || tag["color"] != "#aabbcc" {
+		t.Fatalf("created tag = %+v", tag)
+	}
+	if audits := auditActions(t, fx.store, "tag.create"); len(audits) == 0 || audits[0].Detail != "name=Spoonerism" {
+		t.Errorf("tag.create audits = %+v", audits)
+	}
+	// Duplicate name, case-insensitive.
+	if _, isErr, text := callTool(t, fx.mux, "create_tag", map[string]any{"name": "spoonerism", "color": "#aabbcc"}); !isErr || !strings.Contains(strings.ToLower(text), "already exists") {
+		t.Errorf("duplicate tag: isErr=%v text=%q", isErr, text)
+	}
+	// Validation.
+	if _, isErr, text := callTool(t, fx.mux, "create_tag", map[string]any{"name": "", "color": "#aabbcc"}); !isErr || !strings.Contains(text, "name is required") {
+		t.Errorf("empty tag name: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "create_tag", map[string]any{"name": "!!!", "color": "#aabbcc"}); !isErr || !strings.Contains(text, "letter or digit") {
+		t.Errorf("slugless tag: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "create_tag", map[string]any{"name": "ok", "color": "red"}); !isErr || !strings.Contains(text, "hex") {
+		t.Errorf("bad color: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "create_tag", map[string]any{"name": strings.Repeat("x", store.MaxTagNameLen+1), "color": "#aabbcc"}); !isErr || !strings.Contains(text, "at most") {
+		t.Errorf("long tag name: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "create_tag", map[string]any{"name": "ok", "color": "#aabbcc", "slug": "custom"}); !isErr || !strings.Contains(text, "unknown field") {
+		t.Errorf("strict create_tag args: isErr=%v text=%q", isErr, text)
+	}
+
+	// Update only name preserves color and leaves slug unchanged.
+	out, isErr, text = callTool(t, fx.mux, "update_tag", map[string]any{"id": tagID, "name": "Malapropism"})
+	if isErr {
+		t.Fatalf("update_tag name error: %s", text)
+	}
+	tag = out["tag"].(map[string]any)
+	if tag["name"] != "Malapropism" || tag["color"] != "#aabbcc" || tag["slug"] != "spoonerism" {
+		t.Errorf("name-only update = %+v", tag)
+	}
+	if audits := auditActions(t, fx.store, "tag.rename"); len(audits) == 0 || !strings.Contains(audits[0].Detail, "old=Spoonerism new=Malapropism") {
+		t.Errorf("tag.rename audits = %+v", audits)
+	}
+	// Update only color preserves name.
+	out, isErr, text = callTool(t, fx.mux, "update_tag", map[string]any{"id": tagID, "color": "#123456"})
+	if isErr {
+		t.Fatalf("update_tag color error: %s", text)
+	}
+	tag = out["tag"].(map[string]any)
+	if tag["name"] != "Malapropism" || tag["color"] != "#123456" || tag["slug"] != "spoonerism" {
+		t.Errorf("color-only update = %+v", tag)
+	}
+	if audits := auditActions(t, fx.store, "tag.color"); len(audits) == 0 || !strings.Contains(audits[0].Detail, "old=#aabbcc new=#123456") {
+		t.Errorf("tag.color audits = %+v", audits)
+	}
+	// Validation and errors.
+	if _, isErr, text := callTool(t, fx.mux, "update_tag", map[string]any{"id": tagID}); !isErr || !strings.Contains(text, "no fields") {
+		t.Errorf("update_tag no fields: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_tag", map[string]any{"id": tagID, "color": "nope"}); !isErr || !strings.Contains(text, "hex") {
+		t.Errorf("update_tag bad color: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_tag", map[string]any{"id": tagID, "name": "typo"}); !isErr || !strings.Contains(strings.ToLower(text), "already exists") {
+		t.Errorf("update_tag duplicate name: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_tag", map[string]any{"id": 999999, "name": "x"}); !isErr || !strings.Contains(text, "not found") {
+		t.Errorf("update_tag not found: isErr=%v text=%q", isErr, text)
+	}
+	if _, isErr, text := callTool(t, fx.mux, "update_tag", map[string]any{"id": tagID, "name": "x", "slug": "y"}); !isErr || !strings.Contains(text, "unknown field") {
+		t.Errorf("strict update_tag args: isErr=%v text=%q", isErr, text)
 	}
 }
