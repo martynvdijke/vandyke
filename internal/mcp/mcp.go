@@ -1,26 +1,35 @@
-// Package mcp serves a read-only Model Context Protocol server for the
-// vanDyke ledger over Streamable HTTP at POST /api/mcp.
+// Package mcp serves a Model Context Protocol server for the vanDyke ledger
+// over Streamable HTTP at POST /api/mcp.
 //
-// It speaks JSON-RPC 2.0 and exposes only public dictionary data (entries,
-// words, persons, stats, a random slip). It never touches admin accounts,
-// sessions, tokens, audit records or settings. Every request must carry
-// Authorization: Bearer <VANDYKE_MCP_TOKEN>; cookie sessions and OIDC are
-// deliberately not accepted.
+// It speaks JSON-RPC 2.0 and exposes public dictionary reads (entries, words,
+// persons, stats, a random slip) plus editor-level content writes (entries and
+// tags). Owner-only operations such as purging, admin/account/session
+// management, settings, webhooks and push APIs are never exposed. Every request
+// must carry Authorization: Bearer <VANDYKE_MCP_TOKEN>; cookie sessions and
+// OIDC are deliberately not accepted.
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"vandyke.thor.edu/vandyke/internal/httpx"
+	"vandyke.thor.edu/vandyke/internal/media"
+	"vandyke.thor.edu/vandyke/internal/notify"
 	"vandyke.thor.edu/vandyke/internal/store"
+	"vandyke.thor.edu/vandyke/internal/webhook"
 )
 
 const (
@@ -34,6 +43,8 @@ const (
 	maxListLimit     = 500
 	maxOffset        = 1_000_000
 	bearerPrefix     = "Bearer "
+	maxBulkEntryIDs  = 100
+	auditActorName   = "mcp"
 )
 
 // supportedProtocols lists the MCP revisions the initialize handshake accepts.
@@ -44,11 +55,16 @@ var supportedProtocols = []string{
 	"2025-11-25",
 }
 
-// Server is the read-only MCP handler.
+// Server is the MCP handler. The static bearer token maps to editor-level
+// content permissions: it may edit entries and tags but never owner-only
+// operations such as purge, admin management, settings or webhooks.
 type Server struct {
-	store  *store.Store
-	token  string
-	logger *slog.Logger
+	store         *store.Store
+	token         string
+	logger        *slog.Logger
+	hooks         *webhook.Engine
+	notifier      *notify.Notifier
+	publicBaseURL string
 }
 
 // New builds an MCP server. An empty token disables authentication entirely:
@@ -59,6 +75,15 @@ func New(st *store.Store, token string, logger *slog.Logger) *Server {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	return &Server{store: st, token: strings.TrimSpace(token), logger: logger}
+}
+
+// SetDelivery attaches the process-wide webhook engine and notifier so MCP
+// writes emit the same lifecycle events as the public API and admin pages. All
+// arguments may be nil; publicBaseURL is the configured public origin.
+func (s *Server) SetDelivery(hooks *webhook.Engine, notifier *notify.Notifier, publicBaseURL string) {
+	s.hooks = hooks
+	s.notifier = notifier
+	s.publicBaseURL = strings.TrimRight(publicBaseURL, "/")
 }
 
 // Register wires the MCP endpoint into mux.
@@ -166,7 +191,9 @@ func (s *Server) Handle(rw http.ResponseWriter, r *http.Request) {
 
 	rw.Header().Set("MCP-Protocol-Version", negotiateProtocol(req))
 
-	result, rpcErr := s.dispatch(r.Context(), req)
+	ctx := context.WithValue(r.Context(), clientIPKey{}, httpx.ClientIP(r, false))
+	ctx = context.WithValue(ctx, baseURLKey{}, httpx.BaseURL(r, s.publicBaseURL, false))
+	result, rpcErr := s.dispatch(ctx, req)
 	if rpcErr != nil {
 		writeJSON(rw, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: rpcErr})
 		return
@@ -229,7 +256,7 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) (any, *rpcError) 
 				"name":    serverName,
 				"version": serverVersion,
 			},
-			"instructions": "Read-only access to the vanDyke misspelling ledger: a public dictionary of misspellings (word), their corrections (meaning), optional attribution (person), tags, photos and stats. Use list_entries to browse or search slips, get_entry for one slip by id, list_words for the A-Z word index, list_persons for attributed names, get_stats for ledger totals, and random_entry for a random slip. Every tool returns public dictionary data only.",
+			"instructions": "Read and editor-level write access to the vanDyke misspelling ledger: a public dictionary of misspellings (word), their corrections (meaning), optional attribution (person), tags, photos and stats. Read tools: list_entries, get_entry, list_words, list_persons, get_stats, random_entry. Write tools: create_entry, update_entry, delete_entries (soft delete 1-100), restore_entries (1-100), create_tag, update_tag. The bearer token grants editor-level content permissions only; owner-only operations (purge, admins, settings, webhooks, push, sessions) are not exposed. Every tool returns public dictionary data only.",
 		}, nil
 
 	case "ping":
@@ -371,6 +398,74 @@ func toolDefinitions() []map[string]any {
 				"photo":  map[string]any{"type": "boolean", "description": "true to require a photo, false to require none."},
 			}),
 		},
+		{
+			"name":        "create_entry",
+			"description": "Create a new ledger slip. Word and meaning are required unless a photo is supplied; optional person attribution, tag ids and a base64-encoded JPEG/PNG/GIF/WebP photo are supported.",
+			"inputSchema": inputSchema(map[string]any{
+				"word":         map[string]any{"type": "string", "description": "The misspelling (at most 200 characters)."},
+				"meaning":      map[string]any{"type": "string", "description": "The correction (at most 500 characters)."},
+				"person":       map[string]any{"type": "string", "description": "Optional attributed person name (at most 100 characters)."},
+				"tag_ids":      map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1}, "description": "Tag ids to attach to the entry."},
+				"photo_base64": map[string]any{"type": "string", "description": "Optional base64-encoded image (JPEG, PNG, GIF or WebP; at most 10 MB decoded)."},
+			}),
+		},
+		{
+			"name":        "update_entry",
+			"description": "Update a live ledger slip. Only supplied fields change; tag_ids replaces the complete tag set (an empty array clears it); photo_base64 replaces the photo and remove_photo deletes it.",
+			"inputSchema": inputSchema(map[string]any{
+				"id":           map[string]any{"type": "integer", "minimum": 1, "description": "Entry id."},
+				"word":         map[string]any{"type": "string", "description": "New misspelling."},
+				"meaning":      map[string]any{"type": "string", "description": "New correction."},
+				"person":       map[string]any{"type": "string", "description": "New attributed person name (empty clears it)."},
+				"created_at":   map[string]any{"type": "string", "description": "New entry date in YYYY-MM-DD format."},
+				"tag_ids":      map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1}, "description": "Replacement complete set of tag ids; empty clears every tag."},
+				"photo_base64": map[string]any{"type": "string", "description": "Base64-encoded replacement image (JPEG, PNG, GIF or WebP)."},
+				"remove_photo": map[string]any{"type": "boolean", "description": "Remove the existing photo."},
+			}, "id"),
+		},
+		{
+			"name":        "delete_entries",
+			"description": "Soft-delete 1-100 live ledger slips by moving them to the trash. Photos and tags are kept and the entries can be restored.",
+			"inputSchema": inputSchema(map[string]any{
+				"ids": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "integer", "minimum": 1},
+					"minItems":    1,
+					"maxItems":    maxBulkEntryIDs,
+					"description": "Ids of entries to move to the trash (1-100).",
+				},
+			}, "ids"),
+		},
+		{
+			"name":        "restore_entries",
+			"description": "Restore 1-100 trashed ledger slips. Ids that are already live are ignored.",
+			"inputSchema": inputSchema(map[string]any{
+				"ids": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "integer", "minimum": 1},
+					"minItems":    1,
+					"maxItems":    maxBulkEntryIDs,
+					"description": "Ids of trashed entries to restore (1-100).",
+				},
+			}, "ids"),
+		},
+		{
+			"name":        "create_tag",
+			"description": "Create a tag with a unique name and a #RRGGBB colour; its slug is derived from the name and is immutable.",
+			"inputSchema": inputSchema(map[string]any{
+				"name":  map[string]any{"type": "string", "description": "Tag name (at most 40 characters, unique case-insensitively)."},
+				"color": map[string]any{"type": "string", "description": "Hex colour like #8c3b3b."},
+			}, "name", "color"),
+		},
+		{
+			"name":        "update_tag",
+			"description": "Update a tag's name and/or colour. Omitted fields keep their current value; the slug never changes.",
+			"inputSchema": inputSchema(map[string]any{
+				"id":    map[string]any{"type": "integer", "minimum": 1, "description": "Tag id."},
+				"name":  map[string]any{"type": "string", "description": "New tag name."},
+				"color": map[string]any{"type": "string", "description": "New hex colour like #8c3b3b."},
+			}, "id"),
+		},
 	}
 }
 
@@ -391,6 +486,37 @@ func decodeArgs(raw json.RawMessage, dst any) error {
 		return fmt.Errorf("invalid tool arguments: %v", err)
 	}
 	return nil
+}
+
+// decodeStrictArgs decodes write-tool arguments with unknown fields rejected so
+// a caller cannot smuggle unsupported parameters past the schema.
+func decodeStrictArgs(raw json.RawMessage, dst any) error {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("invalid tool arguments: %v", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("invalid tool arguments: unexpected trailing data")
+	}
+	return nil
+}
+
+type clientIPKey struct{}
+type baseURLKey struct{}
+
+func clientIPFromContext(ctx context.Context) string {
+	ip, _ := ctx.Value(clientIPKey{}).(string)
+	return ip
+}
+
+func baseURLFromContext(ctx context.Context) string {
+	base, _ := ctx.Value(baseURLKey{}).(string)
+	return base
 }
 
 func clampLimit(limit, def, max int) int {
@@ -427,6 +553,18 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		return s.toolGetStats(ctx)
 	case "random_entry":
 		return s.toolRandomEntry(ctx, rawArgs)
+	case "create_entry":
+		return s.toolCreateEntry(ctx, rawArgs)
+	case "update_entry":
+		return s.toolUpdateEntry(ctx, rawArgs)
+	case "delete_entries":
+		return s.toolDeleteEntries(ctx, rawArgs)
+	case "restore_entries":
+		return s.toolRestoreEntries(ctx, rawArgs)
+	case "create_tag":
+		return s.toolCreateTag(ctx, rawArgs)
+	case "update_tag":
+		return s.toolUpdateTag(ctx, rawArgs)
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
@@ -650,4 +788,444 @@ func (s *Server) toolRandomEntry(ctx context.Context, rawArgs json.RawMessage) (
 		return nil, errors.New("failed to draw an entry")
 	}
 	return map[string]any{"entry": entry}, nil
+}
+
+func (s *Server) recordAudit(ctx context.Context, action, subject, detail string) {
+	rec := store.AuditRecord{
+		ActorName: auditActorName,
+		Action:    action,
+		Subject:   subject,
+		Detail:    detail,
+		IP:        clientIPFromContext(ctx),
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := s.store.RecordAudit(ctx, rec); err != nil {
+		s.logger.Error("mcp record audit", "action", action, "error", err)
+	}
+}
+
+func (s *Server) emitChange(ctx context.Context, change webhook.Change) {
+	if s.hooks == nil {
+		return
+	}
+	if change.BaseURL == "" {
+		change.BaseURL = baseURLFromContext(ctx)
+	}
+	s.hooks.Emit(change)
+}
+
+func (s *Server) emitChanges(ctx context.Context, changes []webhook.Change) {
+	if s.hooks == nil || len(changes) == 0 {
+		return
+	}
+	base := baseURLFromContext(ctx)
+	for i := range changes {
+		if changes[i].BaseURL == "" {
+			changes[i].BaseURL = base
+		}
+	}
+	s.hooks.EmitBatch(changes)
+}
+
+// decodePhotoArg validates and derives a base64-encoded image argument using
+// the same pipeline as uploaded photos.
+func decodePhotoArg(encoded string) (*store.Photo, error) {
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+	if err != nil {
+		return nil, errors.New("photo_base64 must be valid base64")
+	}
+	photo, err := store.NewPhoto(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := media.Derive(photo); err != nil {
+		return nil, err
+	}
+	return photo, nil
+}
+
+func validateTagIDs(ids []int64) error {
+	for _, id := range ids {
+		if id < 1 {
+			return errors.New("tag_ids must contain positive integers")
+		}
+	}
+	return nil
+}
+
+func validateBulkIDs(ids []int64) error {
+	if len(ids) < 1 || len(ids) > maxBulkEntryIDs {
+		return fmt.Errorf("ids must contain between 1 and %d entries", maxBulkEntryIDs)
+	}
+	for _, id := range ids {
+		if id < 1 {
+			return errors.New("ids must contain positive integers")
+		}
+	}
+	return nil
+}
+
+func normalizedTags(tags []store.Tag) []store.Tag {
+	if tags == nil {
+		return []store.Tag{}
+	}
+	return tags
+}
+
+func joinIDs(ids []int64) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(parts, ",")
+}
+
+// entryFieldChanges mirrors the admin webhook diff and audit field list.
+func entryFieldChanges(previous, updated store.Entry) (map[string]webhook.FieldChange, []string) {
+	changes := make(map[string]webhook.FieldChange)
+	if previous.Word != updated.Word {
+		changes["word"] = webhook.FieldChange{From: previous.Word, To: updated.Word}
+	}
+	if previous.Meaning != updated.Meaning {
+		changes["meaning"] = webhook.FieldChange{From: previous.Meaning, To: updated.Meaning}
+	}
+	if previous.Person != updated.Person {
+		changes["person"] = webhook.FieldChange{From: previous.Person, To: updated.Person}
+	}
+	if !previous.CreatedAt.Equal(updated.CreatedAt) {
+		changes["created_at"] = webhook.FieldChange{
+			From: previous.CreatedAt.UTC().Format(time.RFC3339),
+			To:   updated.CreatedAt.UTC().Format(time.RFC3339),
+		}
+	}
+	if previous.PhotoSHA256 != updated.PhotoSHA256 {
+		changes["photo"] = webhook.FieldChange{
+			From: photoHash(previous.PhotoSHA256),
+			To:   photoHash(updated.PhotoSHA256),
+		}
+	}
+	changed := make([]string, 0, len(changes))
+	for _, field := range []string{"word", "meaning", "person", "created_at", "photo"} {
+		if _, ok := changes[field]; ok {
+			changed = append(changed, field)
+		}
+	}
+	return changes, changed
+}
+
+func photoHash(sum string) any {
+	if len(sum) < 12 {
+		return nil
+	}
+	return sum[:12]
+}
+
+func (s *Server) toolCreateEntry(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Word        string  `json:"word"`
+		Meaning     string  `json:"meaning"`
+		Person      string  `json:"person"`
+		TagIDs      []int64 `json:"tag_ids"`
+		PhotoBase64 *string `json:"photo_base64"`
+	}
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if err := validateTagIDs(args.TagIDs); err != nil {
+		return nil, err
+	}
+	var photo *store.Photo
+	if args.PhotoBase64 != nil {
+		decoded, err := decodePhotoArg(*args.PhotoBase64)
+		if err != nil {
+			return nil, err
+		}
+		photo = decoded
+	}
+	entry, err := s.store.CreateEntry(ctx, args.Word, args.Meaning, args.Person, photo)
+	if errors.Is(err, store.ErrDuplicate) {
+		return nil, errors.New("an entry with that word and correction already exists")
+	}
+	if err != nil {
+		if isStoreValidationError(err) {
+			return nil, err
+		}
+		s.logger.Error("mcp create_entry", "error", err)
+		return nil, errors.New("failed to create entry")
+	}
+	if len(args.TagIDs) > 0 {
+		if err := s.store.SetEntryTags(ctx, entry.ID, args.TagIDs); err != nil {
+			s.logger.Error("mcp create_entry set tags", "error", err, "id", entry.ID)
+			return nil, errors.New("failed to assign entry tags")
+		}
+	}
+	tags, err := s.store.EntryTags(ctx, entry.ID)
+	if err != nil {
+		s.logger.Error("mcp create_entry tags", "error", err, "id", entry.ID)
+		return nil, errors.New("failed to load entry tags")
+	}
+	s.recordAudit(ctx, "entry.create", strconv.FormatInt(entry.ID, 10), "word="+entry.Word)
+	s.emitChange(ctx, webhook.Change{Event: webhook.EventEntryCreated, Entry: entry})
+	if s.notifier != nil {
+		s.notifier.EntryCreated(ctx, entry, baseURLFromContext(ctx))
+	}
+	return map[string]any{"entry": entry, "tags": normalizedTags(tags)}, nil
+}
+
+// isStoreValidationError reports whether err is a user-input validation error
+// rather than an internal database failure.
+func isStoreValidationError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	for _, marker := range []string{
+		"word is required", "meaning is required", "word must be at most",
+		"meaning must be at most", "person must be at most", "choose either a new photo",
+		"photo is empty", "photo must be", "name is required", "name must be",
+		"name must contain", "colour must be", "tag with that name",
+	} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) toolUpdateEntry(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		ID          int64    `json:"id"`
+		Word        *string  `json:"word"`
+		Meaning     *string  `json:"meaning"`
+		Person      *string  `json:"person"`
+		CreatedAt   *string  `json:"created_at"`
+		TagIDs      *[]int64 `json:"tag_ids"`
+		PhotoBase64 *string  `json:"photo_base64"`
+		RemovePhoto *bool    `json:"remove_photo"`
+	}
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if args.ID < 1 {
+		return nil, errors.New("id must be a positive integer")
+	}
+	if args.TagIDs != nil {
+		if err := validateTagIDs(*args.TagIDs); err != nil {
+			return nil, err
+		}
+	}
+	if args.Word == nil && args.Meaning == nil && args.Person == nil && args.CreatedAt == nil &&
+		args.TagIDs == nil && args.PhotoBase64 == nil && args.RemovePhoto == nil {
+		return nil, errors.New("no fields to update")
+	}
+
+	entry, err := s.store.GetEntry(ctx, args.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("entry with id %d not found", args.ID)
+	}
+	if err != nil {
+		s.logger.Error("mcp update_entry load", "error", err, "id", args.ID)
+		return nil, errors.New("failed to load entry")
+	}
+
+	update := store.EntryUpdate{
+		ID:        args.ID,
+		Word:      entry.Word,
+		Meaning:   entry.Meaning,
+		Person:    entry.Person,
+		CreatedAt: entry.CreatedAt,
+	}
+	if args.Word != nil {
+		update.Word = *args.Word
+	}
+	if args.Meaning != nil {
+		update.Meaning = *args.Meaning
+	}
+	if args.Person != nil {
+		update.Person = *args.Person
+	}
+	if args.CreatedAt != nil {
+		parsed, parseErr := time.Parse("2006-01-02", strings.TrimSpace(*args.CreatedAt))
+		if parseErr != nil {
+			return nil, errors.New("created_at must be a date in YYYY-MM-DD format")
+		}
+		update.CreatedAt = time.Date(parsed.Year(), parsed.Month(), parsed.Day(),
+			entry.CreatedAt.Hour(), entry.CreatedAt.Minute(), entry.CreatedAt.Second(),
+			entry.CreatedAt.Nanosecond(), time.UTC)
+	}
+	removePhoto := args.RemovePhoto != nil && *args.RemovePhoto
+	if args.PhotoBase64 != nil && removePhoto {
+		return nil, errors.New("choose either a new photo or remove the existing one")
+	}
+	if args.PhotoBase64 != nil {
+		photo, err := decodePhotoArg(*args.PhotoBase64)
+		if err != nil {
+			return nil, err
+		}
+		update.Photo = photo
+	}
+	update.RemovePhoto = removePhoto
+
+	previous, updated, err := s.store.UpdateEntry(ctx, update)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, fmt.Errorf("entry with id %d not found", args.ID)
+	case errors.Is(err, store.ErrDuplicate):
+		return nil, errors.New("an entry with that word and correction already exists")
+	case err != nil && isStoreValidationError(err):
+		return nil, err
+	case err != nil:
+		s.logger.Error("mcp update_entry", "error", err, "id", args.ID)
+		return nil, errors.New("failed to update entry")
+	}
+
+	if args.TagIDs != nil {
+		if err := s.store.SetEntryTags(ctx, args.ID, *args.TagIDs); err != nil {
+			s.logger.Error("mcp update_entry set tags", "error", err, "id", args.ID)
+			return nil, errors.New("failed to assign entry tags")
+		}
+	}
+	tags, err := s.store.EntryTags(ctx, args.ID)
+	if err != nil {
+		s.logger.Error("mcp update_entry tags", "error", err, "id", args.ID)
+		return nil, errors.New("failed to load entry tags")
+	}
+	slugs := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		slugs = append(slugs, tag.Slug)
+	}
+	sort.Strings(slugs)
+
+	changes, changed := entryFieldChanges(previous, updated)
+	if len(changes) > 0 {
+		s.emitChange(ctx, webhook.Change{
+			Event:   webhook.EventEntryUpdated,
+			Entry:   updated,
+			Changes: changes,
+		})
+	}
+	detail := "no field changed"
+	if len(changed) > 0 {
+		detail = "changed: " + strings.Join(changed, ",")
+	}
+	s.recordAudit(ctx, "entry.update", strconv.FormatInt(args.ID, 10), detail)
+	s.recordAudit(ctx, "entry.tags", strconv.FormatInt(args.ID, 10), "tags="+strings.Join(slugs, ","))
+	return map[string]any{"entry": updated, "tags": normalizedTags(tags)}, nil
+}
+
+func (s *Server) toolDeleteEntries(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if err := validateBulkIDs(args.IDs); err != nil {
+		return nil, err
+	}
+	removed, err := s.store.SoftDeleteEntries(ctx, args.IDs)
+	if err != nil {
+		s.logger.Error("mcp delete_entries", "error", err)
+		return nil, errors.New("failed to delete entries")
+	}
+	if removed == nil {
+		removed = []store.Entry{}
+	}
+	s.recordAudit(ctx, "entry.delete", joinIDs(args.IDs), fmt.Sprintf("count=%d", len(removed)))
+	s.emitChanges(ctx, webhook.ChangesFor(webhook.EventEntryDeleted, removed, baseURLFromContext(ctx)))
+	return map[string]any{"deleted": removed, "count": len(removed)}, nil
+}
+
+func (s *Server) toolRestoreEntries(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if err := validateBulkIDs(args.IDs); err != nil {
+		return nil, err
+	}
+	restored, err := s.store.RestoreEntries(ctx, args.IDs)
+	if err != nil {
+		s.logger.Error("mcp restore_entries", "error", err)
+		return nil, errors.New("failed to restore entries")
+	}
+	if restored == nil {
+		restored = []store.Entry{}
+	}
+	s.recordAudit(ctx, "entry.restore", joinIDs(args.IDs), fmt.Sprintf("count=%d", len(restored)))
+	s.emitChanges(ctx, webhook.ChangesFor(webhook.EventEntryRestored, restored, baseURLFromContext(ctx)))
+	return map[string]any{"restored": restored, "count": len(restored)}, nil
+}
+
+func (s *Server) toolCreateTag(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Name  string `json:"name"`
+		Color string `json:"color"`
+	}
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	created, err := s.store.CreateTag(ctx, args.Name, args.Color)
+	switch {
+	case errors.Is(err, store.ErrTagExists), err != nil && isStoreValidationError(err):
+		return nil, err
+	case err != nil:
+		s.logger.Error("mcp create_tag", "error", err)
+		return nil, errors.New("failed to create tag")
+	}
+	s.recordAudit(ctx, "tag.create", strconv.FormatInt(created.ID, 10), "name="+created.Name)
+	return map[string]any{"tag": created}, nil
+}
+
+func (s *Server) toolUpdateTag(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		ID    int64   `json:"id"`
+		Name  *string `json:"name"`
+		Color *string `json:"color"`
+	}
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if args.ID < 1 {
+		return nil, errors.New("id must be a positive integer")
+	}
+	if args.Name == nil && args.Color == nil {
+		return nil, errors.New("no fields to update")
+	}
+	existing, err := s.store.GetTag(ctx, args.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("tag with id %d not found", args.ID)
+	}
+	if err != nil {
+		s.logger.Error("mcp update_tag load", "error", err, "id", args.ID)
+		return nil, errors.New("failed to load tag")
+	}
+	name := existing.Name
+	color := existing.Color
+	if args.Name != nil {
+		name = *args.Name
+	}
+	if args.Color != nil {
+		color = *args.Color
+	}
+	updated, err := s.store.UpdateTag(ctx, args.ID, name, color)
+	switch {
+	case errors.Is(err, store.ErrTagExists), err != nil && isStoreValidationError(err):
+		return nil, err
+	case errors.Is(err, store.ErrNotFound):
+		return nil, fmt.Errorf("tag with id %d not found", args.ID)
+	case err != nil:
+		s.logger.Error("mcp update_tag", "error", err, "id", args.ID)
+		return nil, errors.New("failed to update tag")
+	}
+	subject := strconv.FormatInt(args.ID, 10)
+	if existing.Name != updated.Name {
+		s.recordAudit(ctx, "tag.rename", subject, fmt.Sprintf("old=%s new=%s", existing.Name, updated.Name))
+	}
+	if existing.Color != updated.Color {
+		s.recordAudit(ctx, "tag.color", subject, fmt.Sprintf("old=%s new=%s", existing.Color, updated.Color))
+	}
+	return map[string]any{"tag": updated}, nil
 }

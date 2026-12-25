@@ -107,6 +107,7 @@ func run() error {
 	}
 
 	mcpServer := mcp.New(st, cfg.MCPToken, logger)
+	mcpServer.SetDelivery(engine, notifier, cfg.PublicBaseURL)
 
 	mux := http.NewServeMux()
 	api.Register(mux)
