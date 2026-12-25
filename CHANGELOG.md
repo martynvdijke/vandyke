@@ -1,3 +1,10 @@
+# [1.16.0](https://github.com/martynvdijke/vandyke/compare/v1.15.0...v1.16.0) (2026-12-25)
+
+
+### Features
+
+* **mcp:** add editor-level entry and tag write tools ([#66](https://github.com/martynvdijke/vandyke/issues/66)) ([a525062](https://github.com/martynvdijke/vandyke/commit/a52506260f7ef05bdca51de135a5cf063a62b514))
+
 # [1.15.0](https://github.com/martynvdijke/vandyke/compare/v1.14.0...v1.15.0) (2026-12-24)
 
 
