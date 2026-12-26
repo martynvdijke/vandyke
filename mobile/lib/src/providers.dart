@@ -27,11 +27,19 @@ final personsProvider = FutureProvider.autoDispose<List<PersonCount>>((
   return ref.watch(apiClientProvider).persons();
 }, retry: (_, _) => null);
 
+/// Today's editorial pick. Missing (404) and failing requests both resolve to
+/// null so the card can hide quietly; pull-to-refresh invalidates it.
+final slipOfTheDayProvider = FutureProvider.autoDispose<DailySlip?>((
+  ref,
+) async {
+  return ref.watch(apiClientProvider).slipOfTheDay();
+}, retry: (_, _) => null);
+
 /// The latest handful of slips for the active person filter, independent of
 /// the feed's search term. Keyed by person so it never depends back on the
 /// controller that invalidates it.
-final recentEntriesProvider =
-    FutureProvider.autoDispose.family<List<Entry>, String>((ref, person) async {
+final recentEntriesProvider = FutureProvider.autoDispose
+    .family<List<Entry>, String>((ref, person) async {
       final page = await ref
           .watch(apiClientProvider)
           .entries(person: person, page: 1, perPage: 5, sort: 'created_at');
@@ -128,6 +136,7 @@ class LedgerController extends Notifier<LedgerState> {
   ApiClient get _api => ref.read(apiClientProvider);
 
   Future<void> refresh() async {
+    ref.invalidate(slipOfTheDayProvider);
     ref.invalidate(recentEntriesProvider);
     ref.invalidate(personsProvider);
     await _loadFirst(reset: false);
@@ -261,6 +270,7 @@ class LedgerController extends Notifier<LedgerState> {
         total: state.total + 1,
       );
     }
+    ref.invalidate(slipOfTheDayProvider);
     ref.invalidate(statsProvider);
     ref.invalidate(personsProvider);
     ref.invalidate(recentEntriesProvider);

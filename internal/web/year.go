@@ -19,8 +19,10 @@ import (
 type yearMonthBar struct {
 	Month  int
 	Name   string
+	Short  string
 	Count  int
 	Height int
+	Href   string
 }
 
 // yearReviewData is the view model for /y/{yyyy}. It embeds pageData so the
@@ -36,6 +38,7 @@ type yearReviewData struct {
 
 	BusiestMonth      string
 	BusiestMonthCount int
+	ActiveMonths      int
 	Months            []yearMonthBar
 	Persons           []personBar
 	Longest           *store.Entry
@@ -110,6 +113,7 @@ func buildYearReviewPage(w *Web, r *http.Request, review store.YearReview) yearR
 		}
 	}
 	months := make([]yearMonthBar, 0, len(review.Months))
+	activeMonths := 0
 	for _, month := range review.Months {
 		height := 0
 		if peak > 0 && month.Count > 0 {
@@ -118,11 +122,25 @@ func buildYearReviewPage(w *Web, r *http.Request, review store.YearReview) yearR
 				height = 5
 			}
 		}
+		name := time.Month(month.Month).String()
+		short := name
+		if len(short) > 3 {
+			short = short[:3]
+		}
+		href := ""
+		if month.Count > 0 && month.Month >= 1 && month.Month <= 12 {
+			activeMonths++
+			lastDay := time.Date(review.Year, time.Month(month.Month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+			href = fmt.Sprintf("/entries?year=%d&from=%04d-%02d-01&to=%04d-%02d-%02d",
+				review.Year, review.Year, month.Month, review.Year, month.Month, lastDay)
+		}
 		months = append(months, yearMonthBar{
 			Month:  month.Month,
-			Name:   time.Month(month.Month).String(),
+			Name:   name,
+			Short:  short,
 			Count:  month.Count,
 			Height: height,
+			Href:   href,
 		})
 	}
 
@@ -150,6 +168,7 @@ func buildYearReviewPage(w *Web, r *http.Request, review store.YearReview) yearR
 		Last:              review.LastEntry,
 		BusiestMonth:      busiest,
 		BusiestMonthCount: review.BusiestMonthCount,
+		ActiveMonths:      activeMonths,
 		Months:            months,
 		Persons:           buildPersonBars(review.TopPersons),
 		Longest:           review.Longest,

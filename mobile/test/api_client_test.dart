@@ -98,10 +98,7 @@ void main() {
 
     final page = await client.entries(person: 'M. van Dijke & Co');
 
-    expect(
-      captured.url.queryParameters['person'],
-      'M. van Dijke & Co',
-    );
+    expect(captured.url.queryParameters['person'], 'M. van Dijke & Co');
     // Round-trips through URL encoding without losing the ampersand.
     expect(captured.url.query, contains('person=M.+van+Dijke'));
     expect(page.items, isEmpty);
@@ -483,6 +480,122 @@ void main() {
     expect(captured.url.path, '/api/v1/entries/42');
     expect(entry.id, 42);
     expect(entry.word, 'Van Dike');
+  });
+
+  test('slipOfTheDay resolves GET /api/v1/slip', () async {
+    late http.Request captured;
+    final client = ApiClient(
+      serverUrl: 'https://vandyke.example.com',
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({
+            'date': '2026-12-25',
+            'entry': {
+              'id': 7,
+              'word': 'ovale',
+              'meaning': 'overleden',
+              'created_at': '2017-10-23T09:10:34Z',
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    final slip = await client.slipOfTheDay();
+
+    expect(captured.method, 'GET');
+    expect(captured.url.path, '/api/v1/slip');
+    expect(slip, isNotNull);
+    expect(slip!.date, '2026-12-25');
+    expect(slip.entry.id, 7);
+    expect(slip.entry.word, 'ovale');
+  });
+
+  test('slipOfTheDay is null when the ledger has no slips (404)', () async {
+    final client = ApiClient(
+      serverUrl: 'https://vandyke.example.com',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'error': {'code': 'not_found', 'message': 'no slip today'},
+          }),
+          404,
+        ),
+      ),
+    );
+
+    expect(await client.slipOfTheDay(), isNull);
+  });
+
+  test('slipOfTheDay surfaces server failures', () async {
+    final client = ApiClient(
+      serverUrl: 'https://vandyke.example.com',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'error': {'code': 'internal_error', 'message': 'boom'},
+          }),
+          500,
+        ),
+      ),
+    );
+
+    await expectLater(
+      client.slipOfTheDay(),
+      throwsA(
+        isA<ApiException>().having((e) => e.statusCode, 'statusCode', 500),
+      ),
+    );
+  });
+
+  test('randomEntry resolves GET /api/v1/random', () async {
+    late http.Request captured;
+    final client = ApiClient(
+      serverUrl: 'https://vandyke.example.com',
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({
+            'id': 12,
+            'word': 'van Dike',
+            'meaning': 'van Dyke',
+            'person': 'Reception',
+            'photo_url': '/api/v1/entries/12/photo',
+            'created_at': '2026-03-14T09:30:00Z',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    final entry = await client.randomEntry();
+
+    expect(captured.method, 'GET');
+    expect(captured.url.path, '/api/v1/random');
+    expect(entry, isNotNull);
+    expect(entry!.id, 12);
+    expect(entry.person, 'Reception');
+    expect(entry.hasPhoto, isTrue);
+  });
+
+  test('randomEntry is null when the ledger is empty (404)', () async {
+    final client = ApiClient(
+      serverUrl: 'https://vandyke.example.com',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'error': {'code': 'not_found', 'message': 'no entries'},
+          }),
+          404,
+        ),
+      ),
+    );
+
+    expect(await client.randomEntry(), isNull);
   });
 
   test('entryById surfaces a 404 as a typed not-found', () async {

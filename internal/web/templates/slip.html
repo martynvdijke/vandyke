@@ -2,7 +2,10 @@
 <section class="slip" aria-labelledby="slip-title" data-slip>
   <div class="slip-head">
     <p class="slip-kicker">Slip of the day<span class="dot" aria-hidden="true">·</span><time datetime="{{.Slip.Date}}">{{formatDate .Slip.Entry.CreatedAt}}</time></p>
-    <h2 id="slip-title" class="slip-title">One slip, picked for today</h2>
+    <div class="slip-head-right">
+      <h2 id="slip-title" class="slip-title">One slip, picked for today</h2>
+      <a class="slip-random" href="/random">Another at random <span aria-hidden="true">↻</span></a>
+    </div>
   </div>
   <div class="slip-body">
     <div class="slip-text">

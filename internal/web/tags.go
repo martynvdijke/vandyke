@@ -21,6 +21,7 @@ func (w *Web) handleTagsIndex(rw http.ResponseWriter, r *http.Request) {
 	}
 	data := pageData{
 		Umami:        w.umami(),
+		Section:      "tags",
 		Tags:         tags,
 		Title:        "Tags · vanDyke",
 		Description:  "The curated vocabulary of the vanDyke misspelling ledger: every kind of slip, with the number of entries that carry it.",
@@ -61,6 +62,7 @@ func (w *Web) handleTagPage(rw http.ResponseWriter, r *http.Request) {
 	}
 	data := pageData{
 		Umami:         w.umami(),
+		Section:       "tags",
 		Ledger:        ledger,
 		Tag:           tag,
 		ToolbarAction: "/entries",

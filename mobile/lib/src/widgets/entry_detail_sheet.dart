@@ -140,10 +140,7 @@ class _EntryDetailSheetState extends ConsumerState<EntryDetailSheet> {
               ),
             )
           else if (entry == null)
-            ErrorPanel(
-              message: _error,
-              onRetry: _notFound ? null : _load,
-            )
+            ErrorPanel(message: _error, onRetry: _notFound ? null : _load)
           else
             ..._body(context, theme, entry),
         ],
@@ -158,9 +155,7 @@ class _EntryDetailSheetState extends ConsumerState<EntryDetailSheet> {
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: _EntryEyebrow('Ledger entry · no. ${entry.id}'),
-          ),
+          Expanded(child: _EntryEyebrow('Ledger entry · no. ${entry.id}')),
           IconButton(
             key: const ValueKey('entry-share'),
             tooltip: 'Share this entry',
@@ -218,14 +213,17 @@ class _EntryDetailSheetState extends ConsumerState<EntryDetailSheet> {
       if (entry.person.isNotEmpty) ...[
         _DetailRow(
           label: 'Attributed to',
-          child: Text(entry.person, style: theme.textTheme.titleMedium),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: PersonChip(person: entry.person, fontSize: 11.5),
+          ),
         ),
         const SizedBox(height: 12),
       ],
       _DetailRow(
         label: 'Logged',
         child: Text(
-          formatLedgerDate(entry.createdAt),
+          formatFullLedgerDate(entry.createdAt),
           style: theme.textTheme.titleMedium,
         ),
       ),

@@ -16,11 +16,7 @@ typedef UploadProgressCallback = void Function(int bytesSent, int bytesTotal);
 /// `http.MultipartRequest` finalizes its body without exposing progress, so
 /// the stream is wrapped here to count the bytes as the client consumes them.
 class ProgressMultipartRequest extends http.MultipartRequest {
-  ProgressMultipartRequest(
-    super.method,
-    super.url, {
-    this.onProgress,
-  });
+  ProgressMultipartRequest(super.method, super.url, {this.onProgress});
 
   final UploadProgressCallback? onProgress;
 
@@ -149,13 +145,14 @@ class ApiClient {
       return Entry.fromJson(decoded);
     }
 
-    final request = ProgressMultipartRequest(
-      'POST',
-      _uri('/entries'),
-      onProgress: onProgress,
-    )
-      ..fields['word'] = trimmedWord
-      ..fields['meaning'] = trimmedMeaning;
+    final request =
+        ProgressMultipartRequest(
+            'POST',
+            _uri('/entries'),
+            onProgress: onProgress,
+          )
+          ..fields['word'] = trimmedWord
+          ..fields['meaning'] = trimmedMeaning;
     if (trimmedPerson.isNotEmpty) request.fields['person'] = trimmedPerson;
     request.files.add(
       await http.MultipartFile.fromPath(
@@ -173,6 +170,30 @@ class ApiClient {
   Future<Entry> entryById(int id) async {
     final decoded = await _send('GET', '/entries/$id', route: '/entries/{id}');
     return Entry.fromJson(decoded);
+  }
+
+  /// The day's editorial pick from `GET /api/v1/slip`, or null when the server
+  /// answers 404 (an empty ledger). Other failures are typed errors.
+  Future<DailySlip?> slipOfTheDay() async {
+    try {
+      final decoded = await _send('GET', '/slip', route: '/slip');
+      return DailySlip.fromJson(decoded);
+    } on ApiException catch (error) {
+      if (error.isNotFound) return null;
+      rethrow;
+    }
+  }
+
+  /// One random entry from `GET /api/v1/random`, or null when the ledger has
+  /// nothing to draw (the server answers 404).
+  Future<Entry?> randomEntry() async {
+    try {
+      final decoded = await _send('GET', '/random', route: '/random');
+      return Entry.fromJson(decoded);
+    } on ApiException catch (error) {
+      if (error.isNotFound) return null;
+      rethrow;
+    }
   }
 
   /// The Firebase client configuration for this server. Servers without push

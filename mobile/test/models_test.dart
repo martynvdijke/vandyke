@@ -24,6 +24,23 @@ void main() {
     expect(entry.createdAt.toUtc(), DateTime.utc(2026, 3, 14, 9, 30));
   });
 
+  test('DailySlip parses the date envelope and its entry', () {
+    final slip = DailySlip.fromJson({
+      'date': '2026-12-25',
+      'entry': {
+        'id': 7,
+        'word': 'ovale',
+        'meaning': 'overleden',
+        'created_at': '2017-10-23T09:10:34Z',
+      },
+    });
+
+    expect(slip.date, '2026-12-25');
+    expect(slip.entry.id, 7);
+    expect(slip.entry.word, 'ovale');
+    expect(slip.entry.meaning, 'overleden');
+  });
+
   test('Entry tolerates missing optional fields', () {
     final entry = Entry.fromJson({
       'id': '3',

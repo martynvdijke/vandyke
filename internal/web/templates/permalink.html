@@ -34,20 +34,7 @@
 <body>
   <a class="skip-link" href="#content">Skip to content</a>
   <div class="grain" aria-hidden="true"></div>
-  <header class="masthead">
-    <div class="masthead-inner">
-      <a class="wordmark" href="/">vanDyke</a>
-      <nav class="masthead-nav" aria-label="Main">
-        <a class="nav-link" href="/">The ledger</a>
-        <a class="nav-link" href="/words">Words</a>
-        <a class="nav-link" href="/photos">Photos</a>
-        <a class="nav-link" href="/tags">Tags</a>
-        <button class="nav-link theme-toggle" type="button" data-theme-toggle aria-label="Switch colour theme" aria-pressed="false">
-          <span class="theme-dot" aria-hidden="true"></span>
-        </button>
-      </nav>
-    </div>
-  </header>
+  {{template "masthead" .}}
 
   <main class="page permalink-page" id="content" tabindex="-1">
     <article class="permalink-card">
@@ -67,10 +54,46 @@
       <time class="permalink-date" datetime="{{.Entry.CreatedAt.Format "2006-01-02T15:04:05Z"}}">Logged {{formatDate .Entry.CreatedAt}}</time>
       <div class="permalink-actions">
         <a class="btn btn-ghost" href="/">← Back to the ledger</a>
+        {{if .Entry.Person}}<a class="btn btn-ghost" href="{{personPath .Entry.Person}}">More from {{.Entry.Person}}</a>{{end}}
+        <a class="btn btn-ghost" href="/random">Surprise me</a>
         <a class="btn btn-primary" href="{{.CanonicalURL}}" data-share-url="{{.CanonicalURL}}" data-share-title="{{.ShareTitle}}" data-share-text="{{.ShareText}}">Copy link</a>
       </div>
+
+      {{if or .Prev .Next}}
+      <nav class="permalink-neighbors" aria-label="Chronological entries">
+        {{if .Prev}}
+        <a class="neighbor neighbor-prev" href="/e/{{.Prev.ID}}" rel="prev">
+          <span class="neighbor-dir"><span aria-hidden="true">←</span> Previous</span>
+          <span class="neighbor-name">{{if .Prev.Word}}{{.Prev.Word}}{{else}}Photo entry{{end}}</span>
+        </a>
+        {{else}}
+        <span class="neighbor neighbor-prev is-disabled">
+          <span class="neighbor-dir"><span aria-hidden="true">←</span> Previous</span>
+          <span class="neighbor-name">Oldest slip</span>
+        </span>
+        {{end}}
+        {{if .Next}}
+        <a class="neighbor neighbor-next" href="/e/{{.Next.ID}}" rel="next">
+          <span class="neighbor-dir">Next <span aria-hidden="true">→</span></span>
+          <span class="neighbor-name">{{if .Next.Word}}{{.Next.Word}}{{else}}Photo entry{{end}}</span>
+        </a>
+        {{else}}
+        <span class="neighbor neighbor-next is-disabled">
+          <span class="neighbor-dir">Next <span aria-hidden="true">→</span></span>
+          <span class="neighbor-name">Newest slip</span>
+        </span>
+        {{end}}
+      </nav>
+      {{end}}
     </article>
   </main>
+
+  {{template "footer" .}}
+
+  <a class="fab" href="/?add=1" data-dialog-open="#add-dialog" aria-label="Add a misspelling" aria-haspopup="dialog" aria-controls="add-dialog" aria-expanded="false">+</a>
+
+  {{template "add-dialog" .}}
+  {{template "info-dialog" .}}
 
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 </body>

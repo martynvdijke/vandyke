@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/api_exception.dart';
 import '../api/models.dart';
 import '../providers.dart';
 import '../server_controller.dart';
@@ -10,9 +11,11 @@ import '../share.dart';
 import '../utils.dart';
 import '../widgets/common.dart';
 import '../widgets/entry_card.dart';
+import '../widgets/entry_detail_sheet.dart';
 import '../widgets/log_misspelling_sheet.dart';
 import '../widgets/person_filter_bar.dart';
 import '../widgets/recent_entries_strip.dart';
+import '../widgets/slip_of_the_day_card.dart';
 
 class LedgerScreen extends ConsumerStatefulWidget {
   const LedgerScreen({super.key});
@@ -26,6 +29,7 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
   final _scroll = ScrollController();
   Timer? _debounce;
   bool _showSearchHint = false;
+  bool _loadingRandom = false;
 
   @override
   void initState() {
@@ -103,6 +107,43 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
     );
   }
 
+  Future<void> _openRandomSlip() async {
+    if (_loadingRandom) return;
+    setState(() => _loadingRandom = true);
+    Entry? entry;
+    String? failure;
+    try {
+      entry = await ref.read(apiClientProvider).randomEntry();
+      if (entry == null) {
+        failure = 'The ledger has no slips to shuffle yet.';
+      }
+    } on ApiException catch (error) {
+      failure = error.isNotFound
+          ? 'The ledger has no slips to shuffle yet.'
+          : 'Could not draw a random slip. ${error.friendlyMessage}';
+    } catch (_) {
+      failure = 'Could not draw a random slip. Check your connection.';
+    }
+    if (!mounted) return;
+    setState(() => _loadingRandom = false);
+    if (entry != null) {
+      await showEntryDetailSheet(context, entry);
+      return;
+    }
+    showVandykeSnack(
+      context,
+      failure ?? 'Could not draw a random slip.',
+      error: true,
+      persist: false,
+      duration: const Duration(seconds: 7),
+      action: SnackBarAction(
+        label: 'Retry',
+        textColor: Theme.of(context).colorScheme.onError,
+        onPressed: _openRandomSlip,
+      ),
+    );
+  }
+
   String _subtitle(LedgerState state) {
     final person = state.person;
     final query = state.query;
@@ -152,6 +193,22 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
                           'The Ledger',
                           style: theme.textTheme.displaySmall,
                         ),
+                      ),
+                      IconButton(
+                        key: const ValueKey('random-slip'),
+                        tooltip: 'Open a random slip',
+                        onPressed: _loadingRandom ? null : _openRandomSlip,
+                        color: theme.colorScheme.primary,
+                        icon: _loadingRandom
+                            ? SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              )
+                            : const Icon(Icons.shuffle),
                       ),
                       IconButton(
                         tooltip: 'Log a new misspelling',
@@ -286,7 +343,13 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
     final recent =
         ref.watch(recentEntriesProvider(state.person)).value ?? const <Entry>[];
     final showRecent = recent.isNotEmpty && state.query.isEmpty;
-    final offset = showRecent ? 1 : 0;
+    final showSlip = !state.isFiltered;
+    final slipAsync = showSlip ? ref.watch(slipOfTheDayProvider) : null;
+    final slip = slipAsync?.value;
+    final showSlipSlot = showSlip && (slip != null || slipAsync!.isLoading);
+    final slipOffset = showSlipSlot ? 1 : 0;
+    final recentOffset = showRecent ? 1 : 0;
+    final offset = slipOffset + recentOffset;
 
     return Column(
       children: [
@@ -304,11 +367,16 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
             child: ListView.separated(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(22, 4, 22, 96),
+              padding: const EdgeInsets.fromLTRB(22, 4, 22, 112),
               itemCount: offset + state.items.length + (state.hasMore ? 1 : 0),
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
-                if (showRecent && index == 0) {
+                if (index == 0 && showSlipSlot) {
+                  return slip == null
+                      ? const SlipOfTheDayPlaceholder()
+                      : SlipOfTheDayCard(slip: slip);
+                }
+                if (showRecent && index == slipOffset) {
                   return RecentEntriesStrip(entries: recent);
                 }
                 final itemIndex = index - offset;
@@ -407,6 +475,7 @@ class _StatsStrip extends StatelessWidget {
         border: Border.all(color: scheme.outlineVariant),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             child: StatFigure(
@@ -439,7 +508,7 @@ class _Divider extends StatelessWidget {
     return Container(
       width: 1,
       height: 34,
-      margin: const EdgeInsets.symmetric(horizontal: 12),
+      margin: const EdgeInsets.fromLTRB(10, 3, 10, 0),
       color: color.withValues(alpha: .7),
     );
   }

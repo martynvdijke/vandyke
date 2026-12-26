@@ -73,6 +73,11 @@ func New(st *store.Store, limiter *ratelimit.Limiter, umami func() config.Umami,
 		"inc":        func(i int) int { return i + 1 },
 		"dec":        func(i int) int { return i - 1 },
 		"personPath": func(name string) string { return "/p/" + url.PathEscape(name) },
+		"sameDay": func(a, b time.Time) bool {
+			ay, am, ad := a.Date()
+			by, bm, bd := b.Date()
+			return ay == by && am == bm && ad == bd
+		},
 	}).ParseFS(templatesFS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
@@ -144,6 +149,9 @@ type pageData struct {
 	FormMeaning   string
 	FormPerson    string
 	Year          int
+	// Section marks which top-level area the page belongs to, so the shared
+	// masthead can mark the matching nav link with aria-current.
+	Section string
 
 	// Dialog options: the shared tag vocabulary and the distinct attributed
 	// persons offered as datalist suggestions in the public add dialog.
@@ -177,6 +185,19 @@ type ledgerData struct {
 	// LockedPerson is the person fixed by the path; the toolbar then renders a
 	// static chip instead of a select that could silently widen the scope.
 	LockedPerson string
+	// FilterCount is the number of secondary filters (everything behind the
+	// mobile Filters disclosure) currently narrowing the view.
+	FilterCount int
+	// ActiveFilters are the removable chips shown above the ledger rows.
+	ActiveFilters []filterChip
+}
+
+// filterChip is one active filter with a link that removes just that filter.
+type filterChip struct {
+	Kind      string
+	Label     string
+	RemoveURL string
+	Color     string
 }
 
 // ledgerRow is one rendered entry. The plain store fields stay untouched; the
@@ -214,6 +235,7 @@ type pageLink struct {
 // are computed here so the template only has to place numbers.
 type statsPageData struct {
 	Umami     config.Umami
+	Section   string
 	Total     int
 	Unique    int
 	Last30d   int
@@ -265,19 +287,20 @@ type personBar struct {
 }
 
 type permalinkData struct {
-	Umami        config.Umami
-	Entry        store.Entry
-	Tags         []store.Tag
-	CanonicalURL string
-	OGImage      string
-	OGImageAlt   string
-	OGWidth      int
-	OGHeight     int
-	ShareTitle   string
-	ShareText    string
-	IsSlip       bool
-	JSONLD       template.JS
-	Year         int
+	// pageData carries the shared masthead/footer fields (Umami, Year, Section,
+	// CanonicalURL, OGImage, OGImageAlt) and the dialog vocabulary, so the
+	// permalink uses the same chrome as every other public page.
+	pageData
+	Entry      store.Entry
+	Tags       []store.Tag
+	OGWidth    int
+	OGHeight   int
+	ShareTitle string
+	ShareText  string
+	IsSlip     bool
+	JSONLD     template.JS
+	Prev       *store.Entry
+	Next       *store.Entry
 }
 
 type errorData struct {
@@ -388,6 +411,84 @@ func (d ledgerData) PageHref(n int) string {
 	return d.BasePath() + "?" + v.Encode()
 }
 
+// buildActiveFilters turns the current query into removable chips. Tag names
+// come from the tag vocabulary map so the chip reads like the label shown on
+// the entry rows.
+func (d ledgerData) buildActiveFilters(tagBySlug map[string]store.Tag) []filterChip {
+	chips := make([]filterChip, 0, 8)
+	add := func(kind, label string, mutate func(url.Values)) {
+		v := d.queryValues()
+		mutate(v)
+		chips = append(chips, filterChip{
+			Kind:      kind,
+			Label:     label,
+			RemoveURL: d.BasePath() + "?" + v.Encode(),
+		})
+	}
+	if d.Query.Q != "" {
+		add("search", "Search: "+d.Query.Q, func(v url.Values) { v.Del("q") })
+	}
+	if d.Query.PhotoOnly {
+		add("photo", "With photos", func(v url.Values) { v.Del("photo") })
+	}
+	if d.Query.Year > 0 {
+		add("year", fmt.Sprintf("Year %d", d.Query.Year), func(v url.Values) { v.Del("year") })
+	}
+	if d.Query.From != "" {
+		add("from", "From "+chipDate(d.Query.From), func(v url.Values) { v.Del("from") })
+	}
+	if d.Query.To != "" {
+		add("to", "To "+chipDate(d.Query.To), func(v url.Values) { v.Del("to") })
+	}
+	if d.LockedPerson == "" && d.Query.Person != "" {
+		add("person", "Person: "+d.Query.Person, func(v url.Values) { v.Del("person") })
+	}
+	for i, slug := range d.Query.Tags {
+		name := slug
+		color := ""
+		if tag, ok := tagBySlug[slug]; ok {
+			name = tag.Name
+			color = tag.Color
+		}
+		v := d.queryValues()
+		tags := append([]string(nil), v["tag"]...)
+		idx := i
+		if idx < 0 || idx >= len(tags) {
+			idx = -1
+			for j, candidate := range tags {
+				if candidate == slug {
+					idx = j
+					break
+				}
+			}
+		}
+		if idx >= 0 {
+			tags = append(tags[:idx], tags[idx+1:]...)
+		}
+		if len(tags) == 0 {
+			v.Del("tag")
+		} else {
+			v["tag"] = tags
+		}
+		chips = append(chips, filterChip{
+			Kind:      "tag",
+			Label:     "Tag: " + name,
+			RemoveURL: d.BasePath() + "?" + v.Encode(),
+			Color:     color,
+		})
+	}
+	return chips
+}
+
+// chipDate formats a YYYY-MM-DD filter bound in the same day-month style the
+// ledger rows use.
+func chipDate(raw string) string {
+	if t, err := time.Parse("2006-01-02", raw); err == nil {
+		return t.Format("02 Jan 2006")
+	}
+	return raw
+}
+
 func (w *Web) handleIndex(rw http.ResponseWriter, r *http.Request) {
 	data, err := w.buildPage(r)
 	if err != nil {
@@ -406,6 +507,7 @@ func (w *Web) handleStats(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := buildStatsPage(stats, w.umami(), time.Now())
+	data.Section = "stats"
 	data.CanonicalURL = w.absoluteURL(r, "/stats")
 	data.Robots = "index,follow"
 	data.OGTitle = "The ledger in numbers · vanDyke"
@@ -440,6 +542,7 @@ func (w *Web) handleLedger(rw http.ResponseWriter, r *http.Request) {
 		Recent:        recent,
 		Year:          time.Now().Year(),
 		ToolbarAction: "/entries",
+		Section:       "ledger",
 		Title:         "The ledger · vanDyke",
 		Description:   "Browse, search and sort every misspelling in the LANCo ledger, one correction at a time.",
 		// The canonical tag pages are the indexable tag documents; the filter
@@ -497,22 +600,56 @@ func (w *Web) handlePermalink(rw http.ResponseWriter, r *http.Request) {
 		w.logger.Error("resolve daily slip", "error", err)
 	}
 
+	prev, next, err := w.store.AdjacentEntries(r.Context(), entry.ID)
+	if err != nil {
+		w.renderInternalError(rw, err)
+		return
+	}
+
 	shareTitle := shareTitleFor(entry)
-	w.render(rw, http.StatusOK, "permalink", permalinkData{
-		Umami:        w.umami(),
-		Entry:        entry,
-		Tags:         tags,
-		CanonicalURL: canonical,
-		OGImage:      image,
-		OGImageAlt:   alt,
-		OGWidth:      width,
-		OGHeight:     height,
-		ShareTitle:   shareTitle,
-		ShareText:    fmt.Sprintf("Entry #%04d in the LANCo misspelling ledger.", entry.ID),
-		IsSlip:       isSlip,
-		JSONLD:       entryJSONLD(entry, canonical, w.absoluteURL(r, "/")),
-		Year:         time.Now().Year(),
-	})
+	entryTitle := shareTitle + " · vanDyke"
+	description := fmt.Sprintf("Entry %s in the LANCo misspelling ledger, logged %s.",
+		fmt.Sprintf("#%04d", entry.ID), entry.CreatedAt.Format("02 Jan 2006"))
+	if entry.Word != "" {
+		if entry.Meaning != "" {
+			description = fmt.Sprintf("%s → %s, logged %s in the vanDyke misspelling ledger.",
+				entry.Word, entry.Meaning, entry.CreatedAt.Format("02 Jan 2006"))
+		} else {
+			description = fmt.Sprintf("%s, logged %s in the vanDyke misspelling ledger.",
+				entry.Word, entry.CreatedAt.Format("02 Jan 2006"))
+		}
+	}
+	data := permalinkData{
+		pageData: pageData{
+			Umami:        w.umami(),
+			Year:         time.Now().Year(),
+			Title:        entryTitle,
+			Description:  description,
+			CanonicalURL: canonical,
+			OGImage:      image,
+			OGImageAlt:   alt,
+			Ledger: ledgerData{Query: ledgerQuery{
+				Sort:    "created_at",
+				Order:   "desc",
+				PerPage: store.DefaultPerPage,
+			}},
+		},
+		Entry:      entry,
+		Tags:       tags,
+		OGWidth:    width,
+		OGHeight:   height,
+		ShareTitle: shareTitle,
+		ShareText:  fmt.Sprintf("Entry #%04d in the LANCo misspelling ledger.", entry.ID),
+		IsSlip:     isSlip,
+		JSONLD:     entryJSONLD(entry, canonical, w.absoluteURL(r, "/")),
+		Prev:       prev,
+		Next:       next,
+	}
+	if err := w.fillDialog(r.Context(), &data.pageData, nil); err != nil {
+		w.renderInternalError(rw, err)
+		return
+	}
+	w.render(rw, http.StatusOK, "permalink", data)
 }
 
 func (w *Web) renderNotFound(rw http.ResponseWriter) {
@@ -913,6 +1050,7 @@ func (w *Web) buildPage(r *http.Request) (pageData, error) {
 		Added:       query.Get("added") == "1",
 		ShowAdd:     query.Get("add") == "1",
 		ShowInfo:    query.Get("info") == "1",
+		Section:     "home",
 		Year:        time.Now().Year(),
 		Title:       "vanDyke — the LANCo misspelling ledger",
 		Description: "A ledger of spelling errors, misheard words and creative typos. Born as an internal joke of the LANCo committee.",
@@ -1051,6 +1189,34 @@ func (w *Web) buildLedgerWith(r *http.Request, tag, person, path string) (ledger
 	if person != "" {
 		d.LockedPerson = params.Person
 	}
+	var tagBySlug map[string]store.Tag
+	if len(params.Tags) > 0 {
+		tags, err := w.store.ListTags(r.Context())
+		if err != nil {
+			return ledgerData{}, err
+		}
+		tagBySlug = make(map[string]store.Tag, len(tags))
+		for _, tag := range tags {
+			tagBySlug[tag.Slug] = tag
+		}
+	}
+	d.ActiveFilters = d.buildActiveFilters(tagBySlug)
+	if d.Query.PhotoOnly {
+		d.FilterCount++
+	}
+	if d.Query.Year > 0 {
+		d.FilterCount++
+	}
+	if d.Query.From != "" {
+		d.FilterCount++
+	}
+	if d.Query.To != "" {
+		d.FilterCount++
+	}
+	if d.LockedPerson == "" && d.Query.Person != "" {
+		d.FilterCount++
+	}
+	d.FilterCount += len(d.Query.Tags)
 	if page.Total > 0 && len(page.Entries) > 0 {
 		d.From = (page.Page-1)*page.PerPage + 1
 		d.To = d.From + len(page.Entries) - 1

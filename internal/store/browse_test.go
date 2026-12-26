@@ -253,6 +253,64 @@ func TestRandomEntryFiltersAndExcludesTrashed(t *testing.T) {
 	}
 }
 
+func TestAdjacentEntriesChronologicalAndSkipsTrashed(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+	clearEntries(t, st)
+
+	first := insertRawPerson(t, st, "eerste", "first", "", "2024-01-01T00:00:00Z")
+	tieA := insertRawPerson(t, st, "tie-a", "tie", "", "2024-02-01T00:00:00Z")
+	tieB := insertRawPerson(t, st, "tie-b", "tie", "", "2024-02-01T00:00:00Z")
+	middle := insertRawPerson(t, st, "midden", "middle", "", "2024-03-01T00:00:00Z")
+	trashed := insertRawPerson(t, st, "weg", "trashed", "", "2024-04-01T00:00:00Z")
+	last := insertRawPerson(t, st, "laatste", "last", "", "2024-05-01T00:00:00Z")
+	if _, err := st.SoftDeleteEntries(ctx, []int64{trashed}); err != nil {
+		t.Fatalf("SoftDeleteEntries: %v", err)
+	}
+
+	prev, next, err := st.AdjacentEntries(ctx, middle)
+	if err != nil {
+		t.Fatalf("AdjacentEntries(middle): %v", err)
+	}
+	if prev == nil || prev.ID != tieB {
+		t.Fatalf("middle prev = %+v, want the later tie %d", prev, tieB)
+	}
+	if next == nil || next.ID != last {
+		t.Fatalf("middle next = %+v, want %d (trashed skipped)", next, last)
+	}
+
+	// Equal timestamps order by id, so the tie pair neighbours each other.
+	prev, next, err = st.AdjacentEntries(ctx, tieA)
+	if err != nil {
+		t.Fatalf("AdjacentEntries(tieA): %v", err)
+	}
+	if prev == nil || prev.ID != first || next == nil || next.ID != tieB {
+		t.Fatalf("tieA neighbours = %v/%v, want %d/%d", prev, next, first, tieB)
+	}
+
+	prev, next, err = st.AdjacentEntries(ctx, first)
+	if err != nil {
+		t.Fatalf("AdjacentEntries(first): %v", err)
+	}
+	if prev != nil || next == nil || next.ID != tieA {
+		t.Fatalf("first neighbours = %v/%v, want nil/%d", prev, next, tieA)
+	}
+
+	prev, next, err = st.AdjacentEntries(ctx, last)
+	if err != nil {
+		t.Fatalf("AdjacentEntries(last): %v", err)
+	}
+	if prev == nil || prev.ID != middle || next != nil {
+		t.Fatalf("last neighbours = %v/%v, want %d/nil", prev, next, middle)
+	}
+
+	for _, id := range []int64{trashed, 999999} {
+		if _, _, err := st.AdjacentEntries(ctx, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("AdjacentEntries(%d) error = %v, want ErrNotFound", id, err)
+		}
+	}
+}
+
 func TestListPhotoEntriesCursorPaging(t *testing.T) {
 	ctx := context.Background()
 	st := newTestStore(t)

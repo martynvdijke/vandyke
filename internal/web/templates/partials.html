@@ -1,5 +1,18 @@
 {{define "ledger"}}
 <section id="ledger" class="ledger" aria-live="polite">
+  {{if .Ledger.ActiveFilters}}
+  <div class="active-filters" aria-label="Active filters">
+    <span class="active-filters-label">Active</span>
+    {{range .Ledger.ActiveFilters}}
+    <a class="filter-chip filter-chip-{{.Kind}}" href="{{.RemoveURL}}" aria-label="Remove filter: {{.Label}}">
+      {{if eq .Kind "tag"}}{{if .Color}}<span class="tag-dot" style="background-color:{{.Color}}" aria-hidden="true"></span>{{end}}{{end}}
+      <span class="filter-chip-label">{{.Label}}</span>
+      <span class="filter-chip-x" aria-hidden="true">×</span>
+    </a>
+    {{end}}
+    <a class="filter-clear" href="{{.Ledger.BasePath}}">Clear all</a>
+  </div>
+  {{end}}
   <div class="ledger-meta">
     <p class="ledger-count">
       {{if .Ledger.Total}}<strong>{{.Ledger.From}}–{{.Ledger.To}}</strong> of <strong>{{.Ledger.Total}}</strong> entries{{else}}No entries{{end}}{{if .Ledger.Query.Q}} for “{{.Ledger.Query.Q}}”{{end}}{{if .Ledger.Query.PhotoOnly}} with photos{{end}}{{if gt .Ledger.Query.Year 0}} from {{.Ledger.Query.Year}}{{end}}{{if .Ledger.Query.From}} from {{.Ledger.Query.From}}{{end}}{{if .Ledger.Query.To}} to {{.Ledger.Query.To}}{{end}}{{if .Ledger.Query.Person}} by {{.Ledger.Query.Person}}{{end}}

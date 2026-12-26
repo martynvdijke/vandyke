@@ -66,8 +66,9 @@ func (w *Web) handlePhotos(rw http.ResponseWriter, r *http.Request) {
 	data := photosPageData{
 		pageData: pageData{
 			Umami:        w.umami(),
+			Section:      "photos",
 			Year:         time.Now().Year(),
-			Title:        "Photographs · vanDyke",
+			Title:        "Photos · vanDyke",
 			Description:  "The photographic side of the LANCo ledger: every slip that was captured with a camera instead of a pen, newest first.",
 			CanonicalURL: w.absoluteURL(r, "/photos"),
 		},

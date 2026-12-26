@@ -32,27 +32,13 @@ class RecentEntriesStrip extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.only(right: 8, bottom: 2),
-              child: Row(
-                children: [
-                  Text(
-                    'LATEST SLIPS',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      letterSpacing: 1.7,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    'Newest first',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 9.5,
-                      letterSpacing: 0.8,
-                      fontWeight: FontWeight.w500,
-                      color: scheme.onSurfaceVariant.withValues(alpha: .8),
-                    ),
-                  ),
-                ],
+              child: Text(
+                'LATEST SLIPS',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  letterSpacing: 1.7,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             ),
             for (var i = 0; i < entries.length; i++) ...[
@@ -156,7 +142,7 @@ class _RecentRow extends StatelessWidget {
             Icon(
               Icons.chevron_right,
               size: 17,
-              color: scheme.outlineVariant,
+              color: scheme.onSurfaceVariant.withValues(alpha: .55),
             ),
           ],
         ),

@@ -2,9 +2,9 @@
 
 The pocket client for the LANCo misspelling ledger. It talks to the existing
 JSON REST API (`/api/v1/entries`, `/api/v1/entries/{id}`, `/api/v1/persons`,
-`/api/v1/stats`) and lets you search the record, read the counters, log a new
-misspelling from the field, attach photo evidence, and share the permanent
-`/e/{id}` link for any entry.
+`/api/v1/stats`, `/api/v1/slip`, `/api/v1/random`) and lets you search the
+record, read the counters, log a new misspelling from the field, attach photo
+evidence, and share the permanent `/e/{id}` link for any entry.
 
 ## Run
 
@@ -16,6 +16,21 @@ flutter run
 The first launch asks for the ledger address (defaults to
 `https://vandyke.thor.edu`) and validates it against `/api/v1/stats` before
 saving it in Android's secure storage.
+
+## Slip of the day and random slips
+
+When the ledger is unfiltered, the home screen shows **Slip of the day** above
+the latest-slips strip, read from `GET /api/v1/slip`. The card carries the
+day's pick (misspelling, correction, date, person, and photo thumbnail when
+present) and opens the same entry dossier as a list card. It is hidden while a
+search term or person filter is active, and on a `404` (an empty ledger) or a
+failed request it disappears quietly; pull-to-refresh asks again. A subtle
+placeholder holds the card's space while the request is in flight.
+
+The shuffle button in the Ledger header opens a **random slip** from
+`GET /api/v1/random` in the detail sheet (the button shows a spinner and
+ignores repeat taps while the draw is in flight). An empty ledger or a failed
+request shows a snackbar with **Retry**.
 
 ## Logging a misspelling
 
@@ -106,7 +121,9 @@ flutter test
 ```
 
 The tests cover the API client contract with `MockClient` (including the
-multipart photo part and the JSON path), the typed 413/422/429/409 failures,
-`GET /api/v1/entries/{id}`, permalink parsing and host rejection, photo
+multipart photo part, the JSON path, `GET /api/v1/slip` and
+`GET /api/v1/random`), the typed 413/422/429/409 failures, `GET
+/api/v1/entries/{id}`, permalink parsing and host rejection, photo
 attach/preview/remove in the field-note sheet, the share action, the editorial
-theme, server setup, the ledger feed, and debounced search.
+theme, server setup, the ledger feed, the slip-of-the-day card (loading, 404,
+error and filtering), the random-slip action, and debounced search.

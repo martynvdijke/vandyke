@@ -230,6 +230,42 @@
       updateSlip();
     }
 
+    /* filter drawer: collapsed on narrow screens, with a live active count */
+    var filterDrawer = document.getElementById("filter-drawer");
+    if (toolbar) {
+      var filterCountEl = toolbar.querySelector("[data-filter-count]");
+      var updateFilterCount = function () {
+        if (!filterCountEl) return;
+        var count = 0;
+        var photo = toolbar.querySelector('[name="photo"]');
+        if (photo && photo.checked) count++;
+        ["year", "from", "to", "person"].forEach(function (name) {
+          var field = toolbar.querySelector('[name="' + name + '"]');
+          if (field && String(field.value || "").trim() !== "") count++;
+        });
+        count += toolbar.querySelectorAll('input[type="hidden"][name="tag"]').length;
+        filterCountEl.textContent = String(count);
+        if (count > 0) filterCountEl.removeAttribute("hidden");
+        else filterCountEl.setAttribute("hidden", "");
+      };
+      ["input", "change", "search"].forEach(function (name) {
+        toolbar.addEventListener(name, updateFilterCount);
+      });
+      updateFilterCount();
+
+      if (filterDrawer) {
+        var narrowQuery = window.matchMedia ? window.matchMedia("(max-width: 860px)") : null;
+        if (narrowQuery) {
+          var syncFilterDrawer = function () {
+            filterDrawer.open = !narrowQuery.matches;
+          };
+          syncFilterDrawer();
+          if (narrowQuery.addEventListener) narrowQuery.addEventListener("change", syncFilterDrawer);
+          else if (narrowQuery.addListener) narrowQuery.addListener(syncFilterDrawer);
+        }
+      }
+    }
+
     /* photo gallery lightbox: one native dialog, filled only when it opens */
     var lightbox = document.getElementById("photo-lightbox");
     var lightboxImg = lightbox ? lightbox.querySelector(".lightbox-img") : null;

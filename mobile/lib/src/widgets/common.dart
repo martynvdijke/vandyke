@@ -199,26 +199,74 @@ class StatFigure extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          value,
-          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-            fontFamily: 'Newsreader',
-            fontSize: emphasized ? 30 : 24,
-            color: scheme.onSurface,
+        // Large counts scale down instead of pushing the label out of its
+        // column.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            maxLines: 1,
+            style: theme.textTheme.headlineMedium?.copyWith(
+              fontFamily: 'Newsreader',
+              fontSize: emphasized ? 30 : 24,
+              color: scheme.onSurface,
+            ),
           ),
         ),
         const SizedBox(height: 2),
+        // Wrap to a second line when the column or text scale is tight, so
+        // "LAST 30 DAYS" never clips at the right edge.
         Text(
           label.toUpperCase(),
-          style: Theme.of(context).textTheme.labelSmall
-              ?.copyWith(color: scheme.onSurfaceVariant, letterSpacing: 1.1),
+          maxLines: 2,
+          softWrap: true,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+            letterSpacing: 0.7,
+            height: 1.2,
+          ),
         ),
       ],
+    );
+  }
+}
+
+/// A small capsule for a slip's attributed person, shared by the detail sheet
+/// and other surfaces so the same name reads the same everywhere.
+class PersonChip extends StatelessWidget {
+  const PersonChip({super.key, required this.person, this.fontSize = 10.5});
+
+  final String person;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        person,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.labelSmall?.copyWith(
+          fontSize: fontSize,
+          letterSpacing: 0.2,
+          fontWeight: FontWeight.w700,
+          color: scheme.primary,
+        ),
+      ),
     );
   }
 }
@@ -228,6 +276,8 @@ void showVandykeSnack(
   String message, {
   bool error = false,
   SnackBarAction? action,
+  bool? persist,
+  Duration? duration,
 }) {
   final scheme = Theme.of(context).colorScheme;
   ScaffoldMessenger.of(context).showSnackBar(
@@ -236,6 +286,8 @@ void showVandykeSnack(
       backgroundColor: error ? scheme.error : scheme.inverseSurface,
       behavior: SnackBarBehavior.floating,
       action: action,
+      persist: persist,
+      duration: duration ?? const Duration(seconds: 4),
     ),
   );
 }

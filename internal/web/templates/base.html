@@ -1,13 +1,13 @@
 {{define "masthead"}}
   <header class="masthead">
     <div class="masthead-inner">
-      <a class="wordmark" href="/">vanDyke</a>
+      <a class="wordmark" href="/"{{if eq .Section "home"}} aria-current="page"{{end}}>vanDyke</a>
       <nav class="masthead-nav" aria-label="Main">
         <a class="nav-link" href="/?info=1" data-dialog-open="#info-dialog" aria-haspopup="dialog" aria-controls="info-dialog" aria-expanded="false">The story</a>
-        <a class="nav-link" href="/stats">Stats</a>
-        <a class="nav-link" href="/words">Words</a>
-        <a class="nav-link" href="/photos">Photos</a>
-        <a class="nav-link" href="/tags">Tags</a>
+        <a class="nav-link{{if eq .Section "stats"}} is-current{{end}}" href="/stats"{{if eq .Section "stats"}} aria-current="page"{{end}}>Stats</a>
+        <a class="nav-link{{if eq .Section "words"}} is-current{{end}}" href="/words"{{if eq .Section "words"}} aria-current="page"{{end}}>Words</a>
+        <a class="nav-link{{if eq .Section "photos"}} is-current{{end}}" href="/photos"{{if eq .Section "photos"}} aria-current="page"{{end}}>Photos</a>
+        <a class="nav-link{{if eq .Section "tags"}} is-current{{end}}" href="/tags"{{if eq .Section "tags"}} aria-current="page"{{end}}>Tags</a>
         <a class="nav-link nav-link-muted" href="/api/v1/entries">API</a>
         <a class="nav-link nav-link-muted nav-link-signin" href="/admin/login">Sign in</a>
       </nav>
@@ -33,8 +33,9 @@
         <a href="https://thor.edu/committee/lanco">LANCo committee</a>
         <a href="/stats">Statistics</a>
         <a href="/words">Words</a>
-        <a href="/photos">Photographs</a>
+        <a href="/photos">Photos</a>
         <a href="/tags">Tags</a>
+        <a href="/random">Surprise me</a>
         <a href="/api/v1/entries">JSON API</a>
         <a href="/healthz">Health</a>
       </nav>
@@ -132,47 +133,57 @@
           <input type="search" name="q" value="{{.Ledger.Query.Q}}" placeholder='Search — "exact phrase", -exclude' autocomplete="off" aria-label="Search the ledger" aria-describedby="search-hint">
           <span class="search-hint" id="search-hint">Quote a phrase, prefix a word with <code>-</code> to exclude it.</span>
         </label>
-        <label class="filter-toggle">
-          <input type="checkbox" name="photo" value="1"{{if .Ledger.Query.PhotoOnly}} checked{{end}}>
-          <span>Photos</span>
-        </label>
-        <label class="pagesize">
-          <span>Year</span>
-          <select name="year" aria-label="Filter by year">
-            <option value="">All</option>
-            {{range .Ledger.Years}}<option value="{{.}}"{{if eq . $.Ledger.Query.Year}} selected{{end}}>{{.}}</option>{{end}}
-          </select>
-        </label>
-        <label class="pagesize">
-          <span>From</span>
-          <input type="date" name="from" value="{{.Ledger.Query.From}}" aria-label="Filter from date">
-        </label>
-        <label class="pagesize">
-          <span>To</span>
-          <input type="date" name="to" value="{{.Ledger.Query.To}}" aria-label="Filter to date">
-        </label>
-        {{if .Ledger.LockedPerson}}
-        <span class="pagesize pagesize-person is-locked">
-          <span>Person</span>
-          <strong class="person-chip">{{.Ledger.LockedPerson}}</strong>
-        </span>
-        {{else}}
-        <label class="pagesize pagesize-person">
-          <span>Person</span>
-          <select name="person" aria-label="Filter by person">
-            <option value="">Everyone</option>
-            {{range .Ledger.Persons}}<option value="{{.}}"{{if eq . $.Ledger.Query.Person}} selected{{end}}>{{.}}</option>{{end}}
-          </select>
-        </label>
-        {{end}}
-        <label class="pagesize">
-          <span>Rows</span>
-          <select name="per_page" aria-label="Entries per page">
-            <option value="30"{{if eq .Ledger.Query.PerPage 30}} selected{{end}}>30</option>
-            <option value="50"{{if eq .Ledger.Query.PerPage 50}} selected{{end}}>50</option>
-            <option value="100"{{if eq .Ledger.Query.PerPage 100}} selected{{end}}>100</option>
-          </select>
-        </label>
+        <details class="filter-drawer" id="filter-drawer" open>
+          <summary class="filter-summary">
+            <span class="filter-summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg></span>
+            <span class="filter-summary-label">Filters</span>
+            <span class="filter-count" data-filter-count{{if eq .Ledger.FilterCount 0}} hidden{{end}}>{{.Ledger.FilterCount}}</span>
+            <span class="filter-chevron" aria-hidden="true"></span>
+          </summary>
+          <div class="filter-fields">
+            <label class="filter-toggle">
+              <input type="checkbox" name="photo" value="1"{{if .Ledger.Query.PhotoOnly}} checked{{end}}>
+              <span>Photos</span>
+            </label>
+            <label class="pagesize">
+              <span>Year</span>
+              <select name="year" aria-label="Filter by year">
+                <option value="">All</option>
+                {{range .Ledger.Years}}<option value="{{.}}"{{if eq . $.Ledger.Query.Year}} selected{{end}}>{{.}}</option>{{end}}
+              </select>
+            </label>
+            <label class="pagesize">
+              <span>From</span>
+              <input type="date" name="from" value="{{.Ledger.Query.From}}" aria-label="Filter from date">
+            </label>
+            <label class="pagesize">
+              <span>To</span>
+              <input type="date" name="to" value="{{.Ledger.Query.To}}" aria-label="Filter to date">
+            </label>
+            {{if .Ledger.LockedPerson}}
+            <span class="pagesize pagesize-person is-locked">
+              <span>Person</span>
+              <strong class="person-chip">{{.Ledger.LockedPerson}}</strong>
+            </span>
+            {{else}}
+            <label class="pagesize pagesize-person">
+              <span>Person</span>
+              <select name="person" aria-label="Filter by person">
+                <option value="">Everyone</option>
+                {{range .Ledger.Persons}}<option value="{{.}}"{{if eq . $.Ledger.Query.Person}} selected{{end}}>{{.}}</option>{{end}}
+              </select>
+            </label>
+            {{end}}
+            <label class="pagesize">
+              <span>Rows</span>
+              <select name="per_page" aria-label="Entries per page">
+                <option value="30"{{if eq .Ledger.Query.PerPage 30}} selected{{end}}>30</option>
+                <option value="50"{{if eq .Ledger.Query.PerPage 50}} selected{{end}}>50</option>
+                <option value="100"{{if eq .Ledger.Query.PerPage 100}} selected{{end}}>100</option>
+              </select>
+            </label>
+          </div>
+        </details>
         <noscript><button class="btn btn-primary" type="submit">Search</button></noscript>
       </form>
 {{end}}
@@ -215,6 +226,8 @@
     <section class="recent" aria-labelledby="recent-title">
       <div class="recent-head">
         <h2 id="recent-title" class="recent-title">Recent misspellings</h2>
+        <span class="recent-rule" aria-hidden="true"></span>
+        <a class="recent-all" href="/entries">All entries <span aria-hidden="true">→</span></a>
       </div>
       <ol class="recent-list">
         {{range .Recent}}
@@ -243,6 +256,11 @@
 
 {{define "ledger-page"}}{{template "page-head" .}}
   <main class="page ledger-page" id="content" tabindex="-1">
+    <header class="ledger-hero">
+      <p class="eyebrow">The ledger</p>
+      <h1 class="ledger-title">Search the ledger</h1>
+      <p class="ledger-lede">Every slip in the book, searchable and sortable. Filter by year, date, name or tag — or <a href="/random">draw a random slip</a>.</p>
+    </header>
     <section class="workspace" aria-label="Ledger">
       {{template "ledger-toolbar" .}}
 

@@ -53,8 +53,17 @@ class HomeShell extends ConsumerWidget {
               onPressed: () => _openLogSheet(context, ref),
               backgroundColor: scheme.primary,
               foregroundColor: scheme.onPrimary,
-              icon: const Icon(Icons.edit_note_outlined),
-              label: const Text('Log a misspelling'),
+              elevation: 2,
+              extendedPadding: const EdgeInsets.fromLTRB(16, 0, 20, 0),
+              icon: const Icon(Icons.edit_note_outlined, size: 20),
+              label: Text(
+                'Log a misspelling',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: scheme.onPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             )
           : null,
       bottomNavigationBar: NavigationBar(

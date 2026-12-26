@@ -29,7 +29,7 @@ func TestAddDialogSharesTagsAndPersonDatalist(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("%s status = %d, want 200", path, status)
 		}
-		if !strings.Contains(body, `class="nav-link" href="/tags">Tags</a>`) {
+		if !strings.Contains(body, `href="/tags"`) || !strings.Contains(body, `>Tags</a>`) {
 			t.Errorf("%s masthead has no Tags link", path)
 		}
 		if !strings.Contains(body, `list="person-options"`) ||

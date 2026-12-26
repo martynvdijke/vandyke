@@ -48,11 +48,11 @@
       </div>
       <div class="stat">
         <span class="stat-value">{{.WithPhoto}}</span>
-        <span class="stat-label">carry a photograph</span>
+        <span class="stat-label">{{if eq .WithPhoto 1}}carries a photograph{{else}}carry a photograph{{end}}</span>
       </div>
       <div class="stat">
-        <span class="stat-value">{{.PhotoPct}}<span class="stat-unit">%</span></span>
-        <span class="stat-label">of the year has a photo</span>
+        <span class="stat-value">{{.ActiveMonths}}</span>
+        <span class="stat-label">{{if eq .ActiveMonths 1}}month with a slip{{else}}months with a slip{{end}}</span>
       </div>
     </section>
 
@@ -76,18 +76,28 @@
         <section class="panel chart-panel" aria-labelledby="year-months-title">
           <p class="panel-kicker">By month</p>
           <h2 id="year-months-title" class="panel-title">Slips by month</h2>
-          <figure class="chart-figure" aria-hidden="true">
-            <ol class="bars is-fitted" style="--cols:12" aria-hidden="true">
+          <figure class="chart-figure">
+            <ol class="bars is-fitted" style="--cols:12">
               {{range .Months}}
               <li class="bar-col{{if eq .Count 0}} is-quiet{{end}}">
-                <span class="bar-count">{{.Count}}</span>
-                <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="height:{{.Height}}%"></span></span>
-                <span class="bar-year">{{.Name}}</span>
+                {{if .Href}}
+                <a class="bar-link" href="{{.Href}}" aria-label="{{.Name}} {{$.RecapYear}}: {{.Count}} {{if eq .Count 1}}entry{{else}}entries{{end}}, open in the ledger">
+                  <span class="bar-count" aria-hidden="true">{{.Count}}</span>
+                  <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="height:{{.Height}}%"></span></span>
+                  <span class="bar-year" aria-hidden="true">{{.Short}}</span>
+                </a>
+                {{else}}
+                <span class="bar-link" role="img" aria-label="{{.Name}} {{$.RecapYear}}: no entries">
+                  <span class="bar-count" aria-hidden="true">{{.Count}}</span>
+                  <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="height:{{.Height}}%"></span></span>
+                  <span class="bar-year" aria-hidden="true">{{.Short}}</span>
+                </span>
+                {{end}}
               </li>
               {{end}}
             </ol>
             <figcaption class="chart-legend">
-              <span class="legend-mark" aria-hidden="true"></span> {{.RecapYear}} by month
+              <span class="legend-mark" aria-hidden="true"></span> {{.RecapYear}} by month — pick a month with slips to open its entries
             </figcaption>
           </figure>
           <table class="visually-hidden">

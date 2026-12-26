@@ -138,6 +138,25 @@ class EntriesPage {
   }
 }
 
+/// The editorial pick for today from `GET /api/v1/slip`.
+///
+/// The `date` is the server's reference day (YYYY-MM-DD); the entry is one of
+/// the ledger's slips chosen for it.
+class DailySlip {
+  const DailySlip({required this.date, required this.entry});
+
+  final String date;
+  final Entry entry;
+
+  factory DailySlip.fromJson(Map<String, dynamic> json) {
+    final map = lowerKeys(json);
+    return DailySlip(
+      date: stringOf(map, 'date'),
+      entry: Entry.fromJson(asMap(map['entry'])),
+    );
+  }
+}
+
 /// One attributed name and how many ledger entries carry it.
 class PersonCount {
   const PersonCount({required this.person, this.count = 0});

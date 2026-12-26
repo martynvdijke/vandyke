@@ -8,6 +8,11 @@ String formatLedgerDate(DateTime value) {
   return DateFormat(sameYear ? 'd MMM' : 'd MMM yyyy').format(local);
 }
 
+/// The full editorial date, always with the year: `13 Mar 2026`.
+String formatFullLedgerDate(DateTime value) {
+  return DateFormat('d MMM yyyy').format(value.toLocal());
+}
+
 /// A tighter stamp for the recent strip: relative for the last week, then a
 /// short editorial date.
 String formatShortDate(DateTime value) {

@@ -152,6 +152,54 @@ func (s *Store) RandomEntry(ctx context.Context, person string, hasPhoto *bool) 
 	return entry, nil
 }
 
+// AdjacentEntries returns the live entries immediately before and after id in
+// chronological order (oldest first). Ties on created_at break by id, matching
+// the ledger's created_at ordering. Either neighbour is nil at the ends. An
+// unknown or trashed anchor is ErrNotFound.
+func (s *Store) AdjacentEntries(ctx context.Context, id int64) (prev, next *Entry, err error) {
+	var created string
+	err = s.db.QueryRowContext(ctx,
+		`SELECT created_at FROM entries WHERE id = ? AND deleted_at IS NULL`, id,
+	).Scan(&created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("query adjacent anchor: %w", err)
+	}
+
+	const cols = `e.id, e.word, e.meaning, e.person, e.created_at, e.deleted_at,
+		EXISTS (SELECT 1 FROM entry_photos p WHERE p.entry_id = e.id)`
+
+	prevRow := s.db.QueryRowContext(ctx, `SELECT `+cols+` FROM entries e
+		WHERE e.deleted_at IS NULL
+		  AND (e.created_at < ? OR (e.created_at = ? AND e.id < ?))
+		ORDER BY e.created_at DESC, e.id DESC LIMIT 1`, created, created, id)
+	prevEntry, err := scanEntry(prevRow)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, nil, fmt.Errorf("query previous entry: %w", err)
+	default:
+		prev = &prevEntry
+	}
+
+	nextRow := s.db.QueryRowContext(ctx, `SELECT `+cols+` FROM entries e
+		WHERE e.deleted_at IS NULL
+		  AND (e.created_at > ? OR (e.created_at = ? AND e.id > ?))
+		ORDER BY e.created_at ASC, e.id ASC LIMIT 1`, created, created, id)
+	nextEntry, err := scanEntry(nextRow)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, nil, fmt.Errorf("query next entry: %w", err)
+	default:
+		next = &nextEntry
+	}
+
+	return prev, next, nil
+}
+
 // PhotoCursor identifies the last rendered gallery tile by its stored
 // created_at and id, so a batch can continue below it without repeating or
 // skipping a row when entries are added concurrently.

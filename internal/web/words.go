@@ -136,6 +136,7 @@ func (w *Web) handleWords(rw http.ResponseWriter, r *http.Request) {
 	data := wordsPageData{
 		pageData: pageData{
 			Umami:        w.umami(),
+			Section:      "words",
 			Year:         time.Now().Year(),
 			Title:        "Words · vanDyke",
 			Description:  "An A–Z index of every distinct misspelling in the LANCo ledger, with how often it was written down and when it first and last appeared.",

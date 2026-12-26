@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import 'package:vandyke/src/screens/stats_screen.dart';
 import 'package:vandyke/src/storage.dart';
 import 'package:vandyke/src/theme/tokens.dart';
 import 'package:vandyke/src/theme/vandyke_theme.dart';
+import 'package:vandyke/src/widgets/common.dart';
 import 'package:vandyke/src/widgets/person_filter_bar.dart';
 import 'package:vandyke/src/widgets/recent_entries_strip.dart';
 
@@ -68,11 +70,194 @@ void main() {
 
     expect(find.text('LATEST SLIPS'), findsOneWidget);
     expect(find.byType(RecentEntriesStrip), findsOneWidget);
+    // The sort chip is the only place the order is named.
+    expect(find.text('Newest first'), findsOneWidget);
     // Each of the newest two appears in both the strip and its card.
     expect(find.text('Van Dyke'), findsNWidgets(2));
     expect(find.text('Vandike'), findsNWidgets(2));
     expect(find.text('2 entries on file'), findsOneWidget);
     expect(container.read(ledgerProvider).items.length, 2);
+  });
+
+  testWidgets('slip of the day card opens the entry dossier', (tester) async {
+    _useTallView(tester);
+    final ledger = _FakeLedger(slipPayload: _slipPayload());
+    await _pumpLedger(tester, ledger);
+
+    expect(find.text('SLIP OF THE DAY'), findsOneWidget);
+    expect(find.text('Slipword'), findsOneWidget);
+    expect(find.text('Slipwright'), findsOneWidget);
+    expect(ledger.requests.any((uri) => uri.path.endsWith('/slip')), isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('slip-of-day')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('LEDGER ENTRY · NO. 50'), findsOneWidget);
+    expect(find.textContaining('Mar 2026'), findsWidgets);
+    expect(find.text('Reception'), findsWidgets);
+  });
+
+  testWidgets(
+    'slip of the day hides while a search or person filter is active',
+    (tester) async {
+      _useTallView(tester);
+      final ledger = _FakeLedger(slipPayload: _slipPayload());
+      await _pumpLedger(tester, ledger);
+      expect(find.byKey(const ValueKey('slip-of-day')), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'dyke');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('slip-of-day')), findsNothing);
+
+      await tester.tap(find.byTooltip('Clear search'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('slip-of-day')), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(PersonFilterBar),
+          matching: find.text('Reception'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('slip-of-day')), findsNothing);
+    },
+  );
+
+  testWidgets('a 404 slip hides the card without a trace', (tester) async {
+    _useTallView(tester);
+    final ledger = _FakeLedger();
+    await _pumpLedger(tester, ledger);
+
+    expect(find.byKey(const ValueKey('slip-of-day')), findsNothing);
+    expect(find.byKey(const ValueKey('slip-of-day-placeholder')), findsNothing);
+    expect(find.text('SLIP OF THE DAY'), findsNothing);
+  });
+
+  testWidgets('the slip placeholder holds its place while loading', (
+    tester,
+  ) async {
+    _useTallView(tester);
+    final gate = Completer<void>();
+    final ledger = _FakeLedger(slipPayload: _slipPayload(), slipGate: gate);
+    await _pumpLedger(tester, ledger, settle: false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+
+    expect(
+      find.byKey(const ValueKey('slip-of-day-placeholder')),
+      findsOneWidget,
+    );
+    expect(find.text('SLIP OF THE DAY'), findsNothing);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('slip-of-day')), findsOneWidget);
+    expect(find.byKey(const ValueKey('slip-of-day-placeholder')), findsNothing);
+  });
+
+  testWidgets('slip errors hide quietly and pull-to-refresh retries', (
+    tester,
+  ) async {
+    _useTallView(tester);
+    final ledger = _FakeLedger(slipErrorStatus: 500);
+    await _pumpLedger(tester, ledger);
+    expect(find.byKey(const ValueKey('slip-of-day')), findsNothing);
+    expect(find.byKey(const ValueKey('slip-of-day-placeholder')), findsNothing);
+
+    ledger.slipErrorStatus = null;
+    ledger.slipPayload = _slipPayload();
+    await tester.fling(find.byType(ListView), const Offset(0, 420), 1200);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('slip-of-day')), findsOneWidget);
+  });
+
+  testWidgets('the shuffle button opens a random slip', (tester) async {
+    _useTallView(tester);
+    final ledger = _FakeLedger(randomPayload: _randomPayload());
+    await _pumpLedger(tester, ledger);
+
+    expect(find.byTooltip('Open a random slip'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('random-slip')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('LEDGER ENTRY · NO. 60'), findsOneWidget);
+    expect(find.text('Randy'), findsOneWidget);
+    expect(ledger.randomRequests, 1);
+  });
+
+  testWidgets('the shuffle button ignores taps while a draw is in flight', (
+    tester,
+  ) async {
+    _useTallView(tester);
+    final gate = Completer<void>();
+    final ledger = _FakeLedger(
+      randomPayload: _randomPayload(),
+      randomGate: gate,
+    );
+    await _pumpLedger(tester, ledger);
+
+    await tester.tap(find.byKey(const ValueKey('random-slip')));
+    await tester.pump();
+    expect(ledger.randomRequests, 1);
+
+    await tester.tap(
+      find.byKey(const ValueKey('random-slip')),
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    expect(ledger.randomRequests, 1);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('LEDGER ENTRY · NO. 60'), findsOneWidget);
+  });
+
+  testWidgets('a failed shuffle offers a retry that succeeds', (tester) async {
+    _useTallView(tester);
+    final ledger = _FakeLedger(randomErrorStatus: 500);
+    await _pumpLedger(tester, ledger);
+
+    await tester.tap(find.byKey(const ValueKey('random-slip')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not draw a random slip'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+
+    ledger.randomErrorStatus = null;
+    ledger.randomPayload = _randomPayload();
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('LEDGER ENTRY · NO. 60'), findsOneWidget);
+  });
+
+  testWidgets('an empty shuffle gives a friendly retry snackbar', (
+    tester,
+  ) async {
+    _useTallView(tester);
+    final ledger = _FakeLedger(randomErrorStatus: 404);
+    await _pumpLedger(tester, ledger);
+
+    await tester.tap(find.byKey(const ValueKey('random-slip')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('The ledger has no slips to shuffle yet.'),
+      findsOneWidget,
+    );
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('the stats strip fits on a narrow phone at large text scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final ledger = _FakeLedger();
+    await _pumpLedger(tester, ledger, textScaler: const TextScaler.linear(1.3));
+
+    expect(find.text('LAST 30 DAYS'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('person chips come from the persons endpoint', (tester) async {
@@ -263,6 +448,9 @@ void main() {
 
     expect(find.text('LEDGER ENTRY · NO. 1'), findsOneWidget);
     expect(find.text('Attributed to'), findsOneWidget);
+    // The dossier shows the full year and the person as a chip.
+    expect(find.textContaining('Mar 2026'), findsOneWidget);
+    expect(find.byType(PersonChip), findsOneWidget);
   });
 
   testWidgets('stats renders headline figures and the breakdowns', (
@@ -371,11 +559,38 @@ void _useTallView(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+Map<String, Object?> _slipPayload() => {
+  'date': '2026-03-14',
+  'entry': {
+    'id': 50,
+    'word': 'Slipword',
+    'meaning': 'Slipwright',
+    'person': 'Reception',
+    'created_at': '2026-03-14T09:30:00Z',
+  },
+};
+
+Map<String, Object?> _randomPayload() => {
+  'id': 60,
+  'word': 'Randy',
+  'meaning': 'Random',
+  'person': 'Concierge',
+  'created_at': '2026-03-14T09:30:00Z',
+};
+
 Future<ProviderContainer> _pumpLedger(
   WidgetTester tester,
-  _FakeLedger ledger,
-) async {
-  return _pumpScreen(tester, ledger, const LedgerScreen());
+  _FakeLedger ledger, {
+  bool settle = true,
+  TextScaler? textScaler,
+}) async {
+  return _pumpScreen(
+    tester,
+    ledger,
+    const LedgerScreen(),
+    settle: settle,
+    textScaler: textScaler,
+  );
 }
 
 Future<ProviderContainer> _pumpStats(
@@ -388,8 +603,10 @@ Future<ProviderContainer> _pumpStats(
 Future<ProviderContainer> _pumpScreen(
   WidgetTester tester,
   _FakeLedger ledger,
-  Widget home,
-) async {
+  Widget home, {
+  bool settle = true,
+  TextScaler? textScaler,
+}) async {
   final client = ApiClient(
     serverUrl: 'https://ledger.example.com',
     client: MockClient(ledger.handle),
@@ -402,10 +619,21 @@ Future<ProviderContainer> _pumpScreen(
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: MaterialApp(theme: VandykeTheme.light(), home: home),
+      child: MaterialApp(
+        theme: VandykeTheme.light(),
+        builder: textScaler == null
+            ? null
+            : (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+                child: child!,
+              ),
+        home: home,
+      ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  }
   return container;
 }
 
@@ -416,6 +644,12 @@ class _FakeLedger {
     List<Map<String, Object?>>? entries,
     this.personsOverride,
     this.statsPayload,
+    this.slipPayload,
+    this.slipErrorStatus,
+    this.slipGate,
+    this.randomPayload,
+    this.randomErrorStatus,
+    this.randomGate,
   }) : entries =
            entries ??
            [
@@ -441,7 +675,19 @@ class _FakeLedger {
   /// When set, `/stats` answers with exactly this payload (used to exercise
   /// newer and older server shapes).
   final Map<String, Object?>? statsPayload;
+
+  /// Optional `/slip` response; when null the fake answers 404 (empty ledger).
+  Map<String, Object?>? slipPayload;
+  int? slipErrorStatus;
+  Completer<void>? slipGate;
+
+  /// Optional `/random` response; when null the fake answers 404.
+  Map<String, Object?>? randomPayload;
+  int? randomErrorStatus;
+  Completer<void>? randomGate;
+
   final List<Uri> requests = [];
+  int randomRequests = 0;
   bool personsAvailable = true;
 
   List<Uri> get entriesRequests =>
@@ -456,7 +702,46 @@ class _FakeLedger {
     final path = request.url.path;
     if (path.endsWith('/stats')) return _stats();
     if (path.endsWith('/persons')) return _persons();
+    if (path.endsWith('/slip')) return await _slip();
+    if (path.endsWith('/random')) return await _random();
     return _entries(request.url);
+  }
+
+  Future<http.Response> _slip() async {
+    final gate = slipGate;
+    if (gate != null) await gate.future;
+    final status = slipErrorStatus;
+    if (status != null) {
+      return _json({
+        'error': {'code': 'error', 'message': 'slip failed'},
+      }, status);
+    }
+    final payload = slipPayload;
+    if (payload == null) {
+      return _json({
+        'error': {'code': 'not_found', 'message': 'no slip today'},
+      }, 404);
+    }
+    return _json(payload);
+  }
+
+  Future<http.Response> _random() async {
+    randomRequests++;
+    final gate = randomGate;
+    if (gate != null) await gate.future;
+    final status = randomErrorStatus;
+    if (status != null) {
+      return _json({
+        'error': {'code': 'error', 'message': 'random failed'},
+      }, status);
+    }
+    final payload = randomPayload;
+    if (payload == null) {
+      return _json({
+        'error': {'code': 'not_found', 'message': 'no entries'},
+      }, 404);
+    }
+    return _json(payload);
   }
 
   http.Response _stats() {

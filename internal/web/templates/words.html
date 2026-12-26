@@ -23,7 +23,9 @@
         <li class="word-row">
           <a class="word-spelling" href="/e/{{.NewestID}}">{{.Word}}</a>
           <span class="word-count" title="Entries carrying this spelling">{{.Count}}×</span>
-          <span class="word-dates"><time datetime="{{.FirstAt.Format "2006-01-02T15:04:05Z"}}">{{formatDate .FirstAt}}</time><span class="word-dates-dash" aria-hidden="true">–</span><time datetime="{{.LastAt.Format "2006-01-02T15:04:05Z"}}">{{formatDate .LastAt}}</time></span>
+          <span class="word-dates">
+            {{if sameDay .FirstAt .LastAt}}<time datetime="{{.FirstAt.Format "2006-01-02T15:04:05Z"}}">{{formatDate .FirstAt}}</time>{{else}}<time datetime="{{.FirstAt.Format "2006-01-02T15:04:05Z"}}">{{formatDate .FirstAt}}</time><span class="word-dates-dash" aria-hidden="true">–</span><time datetime="{{.LastAt.Format "2006-01-02T15:04:05Z"}}">{{formatDate .LastAt}}</time>{{end}}
+          </span>
         </li>
         {{end}}
       </ol>
