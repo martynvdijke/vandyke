@@ -1,3 +1,10 @@
+# [1.17.0](https://github.com/martynvdijke/vandyke/compare/v1.16.1...v1.17.0) (2026-12-26)
+
+
+### Features
+
+* **ui:** polish web ledger and Android app experience ([2b7db9d](https://github.com/martynvdijke/vandyke/commit/2b7db9d393c60ca7f9baffeb9b5ae003eb611f3f))
+
 ## [1.16.1](https://github.com/martynvdijke/vandyke/compare/v1.16.0...v1.16.1) (2026-12-25)
 
 # [1.16.0](https://github.com/martynvdijke/vandyke/compare/v1.15.0...v1.16.0) (2026-12-25)
