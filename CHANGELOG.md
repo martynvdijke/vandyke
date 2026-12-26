@@ -1,3 +1,10 @@
+## [1.18.1](https://github.com/martynvdijke/vandyke/compare/v1.18.0...v1.18.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **play-store:** publish releases to the closed testing track by default ([7498e99](https://github.com/martynvdijke/vandyke/commit/7498e998fc6a52322d88908aabf9ecdb08abb41f))
+
 # [1.18.0](https://github.com/martynvdijke/vandyke/compare/v1.17.0...v1.18.0) (2026-12-26)
 
 
