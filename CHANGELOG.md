@@ -1,3 +1,10 @@
+# [1.18.0](https://github.com/martynvdijke/vandyke/compare/v1.17.0...v1.18.0) (2026-12-26)
+
+
+### Features
+
+* **play-store:** publish Android bundles to Google Play ([#68](https://github.com/martynvdijke/vandyke/issues/68)) ([414d555](https://github.com/martynvdijke/vandyke/commit/414d555870663902df3f8d6f62e9a84d9df24115))
+
 # [1.17.0](https://github.com/martynvdijke/vandyke/compare/v1.16.1...v1.17.0) (2026-12-26)
 
 
