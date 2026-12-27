@@ -1,3 +1,10 @@
+# [1.19.0](https://github.com/martynvdijke/vandyke/compare/v1.18.3...v1.19.0) (2026-12-27)
+
+
+### Features
+
+* enrich audit trail and cover public, API, MCP and account mutations ([#71](https://github.com/martynvdijke/vandyke/issues/71)) ([4f41632](https://github.com/martynvdijke/vandyke/commit/4f416324e0fc0b96f9bef530b37059b56a216496))
+
 ## [1.18.3](https://github.com/martynvdijke/vandyke/compare/v1.18.2...v1.18.3) (2026-12-27)
 
 ## [1.18.2](https://github.com/martynvdijke/vandyke/compare/v1.18.1...v1.18.2) (2026-12-26)
