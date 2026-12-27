@@ -1121,37 +1121,62 @@ type SessionView struct {
 	Current   bool
 }
 
-// AuditRecord is one audit row to insert.
+// AuditRecord is one audit row to insert. ActorType, ActorRole, AuthMethod,
+// UserAgent, EntityType, EntityID, Summary, Outcome and Metadata carry the
+// structured contract fields; Subject and Detail remain for backward
+// compatibility with earlier rows and callers.
 type AuditRecord struct {
-	ActorID   *int64
-	ActorName string
-	Action    string
-	Subject   string
-	Detail    string
-	IP        string
-	CreatedAt time.Time
+	ActorID    *int64
+	ActorName  string
+	ActorType  string
+	ActorRole  string
+	AuthMethod string
+	Action     string
+	Subject    string
+	Detail     string
+	EntityType string
+	EntityID   string
+	Summary    string
+	Outcome    string
+	Metadata   string
+	UserAgent  string
+	IP         string
+	CreatedAt  time.Time
 }
 
 // AuditEntry is one audit row read back from the table.
 type AuditEntry struct {
-	ID        int64
-	ActorID   *int64
-	ActorName string
-	Action    string
-	Subject   string
-	Detail    string
-	IP        string
-	CreatedAt time.Time
+	ID         int64
+	ActorID    *int64
+	ActorName  string
+	ActorType  string
+	ActorRole  string
+	AuthMethod string
+	Action     string
+	Subject    string
+	Detail     string
+	EntityType string
+	EntityID   string
+	Summary    string
+	Outcome    string
+	Metadata   string
+	UserAgent  string
+	IP         string
+	CreatedAt  time.Time
 }
 
 // AuditFilter narrows and paginates the audit viewer.
 type AuditFilter struct {
-	Action  string
-	Actor   string
-	From    string
-	To      string
-	Page    int
-	PerPage int
+	Action     string
+	Actor      string
+	EntityType string
+	EntityID   string
+	IP         string
+	Outcome    string
+	From       string
+	To         string
+	Page       int
+	PerPage    int
 }
 
 // AuditPage is a page of audit rows plus the filtered total.
@@ -1721,10 +1746,18 @@ func (s *Store) RecordAudit(ctx context.Context, rec AuditRecord) error {
 	if createdAt.IsZero() {
 		createdAt = time.Now().UTC()
 	}
+	outcome := strings.TrimSpace(rec.Outcome)
+	if outcome == "" {
+		outcome = "success"
+	}
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO admin_audit (actor_id, actor_name, action, subject, detail, ip, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		rec.ActorID, rec.ActorName, rec.Action, rec.Subject, rec.Detail, rec.IP,
+		`INSERT INTO admin_audit (actor_id, actor_name, actor_type, actor_role, auth_method,
+			action, subject, detail, entity_type, entity_id, summary, outcome, metadata,
+			user_agent, ip, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		rec.ActorID, rec.ActorName, rec.ActorType, rec.ActorRole, rec.AuthMethod,
+		rec.Action, rec.Subject, rec.Detail, rec.EntityType, rec.EntityID,
+		rec.Summary, outcome, rec.Metadata, rec.UserAgent, rec.IP,
 		createdAt.UTC().Format(time.RFC3339),
 	); err != nil {
 		return fmt.Errorf("record audit: %w", err)
@@ -1758,6 +1791,22 @@ func (s *Store) ListAudit(ctx context.Context, filter AuditFilter) (AuditPage, e
 		where = append(where, `actor_name LIKE ?`)
 		args = append(args, "%"+actor+"%")
 	}
+	if entityType := strings.TrimSpace(filter.EntityType); entityType != "" {
+		where = append(where, `entity_type LIKE ?`)
+		args = append(args, "%"+entityType+"%")
+	}
+	if entityID := strings.TrimSpace(filter.EntityID); entityID != "" {
+		where = append(where, `entity_id = ?`)
+		args = append(args, entityID)
+	}
+	if ip := strings.TrimSpace(filter.IP); ip != "" {
+		where = append(where, `ip LIKE ?`)
+		args = append(args, "%"+ip+"%")
+	}
+	if outcome := strings.TrimSpace(filter.Outcome); outcome != "" {
+		where = append(where, `outcome = ?`)
+		args = append(args, outcome)
+	}
 	if from := strings.TrimSpace(filter.From); from != "" {
 		where = append(where, `created_at >= ?`)
 		args = append(args, normalizeAuditDate(from, false))
@@ -1783,7 +1832,9 @@ func (s *Store) ListAudit(ctx context.Context, filter AuditFilter) (AuditPage, e
 		page = pages
 	}
 
-	query := `SELECT id, actor_id, actor_name, action, subject, detail, ip, created_at
+	query := `SELECT id, actor_id, actor_name, actor_type, actor_role, auth_method,
+		action, subject, detail, entity_type, entity_id, summary, outcome, metadata,
+		user_agent, ip, created_at
 		FROM admin_audit` + clause + ` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	rows, err := s.db.QueryContext(ctx, query, append(args, perPage, (page-1)*perPage)...)
 	if err != nil {
@@ -1798,8 +1849,10 @@ func (s *Store) ListAudit(ctx context.Context, filter AuditFilter) (AuditPage, e
 			actorID   sql.NullInt64
 			createdAt string
 		)
-		if err := rows.Scan(&entry.ID, &actorID, &entry.ActorName, &entry.Action,
-			&entry.Subject, &entry.Detail, &entry.IP, &createdAt); err != nil {
+		if err := rows.Scan(&entry.ID, &actorID, &entry.ActorName, &entry.ActorType,
+			&entry.ActorRole, &entry.AuthMethod, &entry.Action, &entry.Subject,
+			&entry.Detail, &entry.EntityType, &entry.EntityID, &entry.Summary,
+			&entry.Outcome, &entry.Metadata, &entry.UserAgent, &entry.IP, &createdAt); err != nil {
 			return AuditPage{}, fmt.Errorf("scan audit: %w", err)
 		}
 		if actorID.Valid {

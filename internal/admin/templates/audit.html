@@ -16,6 +16,27 @@
     <input type="search" name="actor" value="{{.FilterActor}}" placeholder="Actor username" aria-label="Filter by actor">
   </label>
   <label class="pagesize">
+    <span>Entity type</span>
+    <input type="search" name="entity_type" value="{{.FilterEntityType}}" placeholder="entry, admin, …" aria-label="Filter by entity type">
+  </label>
+  <label class="pagesize">
+    <span>Entity id</span>
+    <input type="search" name="entity_id" value="{{.FilterEntityID}}" aria-label="Filter by entity id">
+  </label>
+  <label class="pagesize">
+    <span>IP</span>
+    <input type="search" name="ip" value="{{.FilterIP}}" aria-label="Filter by IP">
+  </label>
+  <label class="pagesize">
+    <span>Outcome</span>
+    <select name="outcome" aria-label="Filter by outcome">
+      <option value=""{{if eq .FilterOutcome ""}} selected{{end}}>Any</option>
+      <option value="success"{{if eq .FilterOutcome "success"}} selected{{end}}>success</option>
+      <option value="failure"{{if eq .FilterOutcome "failure"}} selected{{end}}>failure</option>
+      <option value="denied"{{if eq .FilterOutcome "denied"}} selected{{end}}>denied</option>
+    </select>
+  </label>
+  <label class="pagesize">
     <span>From</span>
     <input type="date" name="from" value="{{.FilterFrom}}" aria-label="From date">
   </label>
@@ -35,19 +56,25 @@
     <span role="columnheader">Time</span>
     <span role="columnheader">Actor</span>
     <span role="columnheader">Action</span>
-    <span role="columnheader">Subject</span>
-    <span role="columnheader">Detail</span>
+    <span role="columnheader">Entity</span>
+    <span role="columnheader">Summary / detail</span>
+    <span role="columnheader">Outcome</span>
     <span role="columnheader">IP</span>
+    <span role="columnheader">User agent</span>
+    <span role="columnheader">Metadata</span>
   </div>
   <ol class="admin-rows" role="rowgroup">
     {{range $e := .Entries}}
     <li class="admin-row" role="row">
       <span role="cell"><time datetime="{{$e.CreatedAt.Format "2006-01-02T15:04:05Z"}}">{{formatDateTime $e.CreatedAt}}</time></span>
-      <span role="cell">{{if $e.ActorName}}{{$e.ActorName}}{{else}}<span class="admin-muted">—</span>{{end}}{{if $e.ActorID}} <span class="admin-muted">#{{$e.ActorID}}</span>{{end}}</span>
+      <span role="cell">{{if $e.ActorName}}{{$e.ActorName}}{{else}}<span class="admin-muted">—</span>{{end}}{{if $e.ActorID}} <span class="admin-muted">#{{$e.ActorID}}</span>{{end}}{{if $e.ActorType}} <span class="admin-muted">({{$e.ActorType}}{{if $e.ActorRole}}/{{$e.ActorRole}}{{end}}{{if $e.AuthMethod}} via {{$e.AuthMethod}}{{end}})</span>{{end}}</span>
       <span role="cell"><code>{{$e.Action}}</code></span>
-      <span role="cell">{{$e.Subject}}</span>
-      <span role="cell">{{$e.Detail}}</span>
+      <span role="cell">{{if $e.EntityType}}{{$e.EntityType}}{{if $e.EntityID}} #{{$e.EntityID}}{{end}}{{else if $e.Subject}}{{$e.Subject}}{{else}}<span class="admin-muted">—</span>{{end}}</span>
+      <span role="cell">{{if $e.Summary}}{{$e.Summary}}{{else}}{{$e.Detail}}{{end}}</span>
+      <span role="cell"><code>{{$e.Outcome}}</code></span>
       <span role="cell">{{$e.IP}}</span>
+      <span role="cell">{{if $e.UserAgent}}<span title="{{$e.UserAgent}}">{{$e.UserAgent}}</span>{{else}}<span class="admin-muted">—</span>{{end}}</span>
+      <span role="cell">{{if $e.Metadata}}<code>{{$e.Metadata}}</code>{{else}}<span class="admin-muted">—</span>{{end}}</span>
     </li>
     {{end}}
   </ol>
@@ -56,11 +83,11 @@
 {{if gt .Pages 1}}
 <nav class="pager" aria-label="Audit pages">
   {{if gt .Page 1}}
-  <a class="page-btn page-edge" href="/admin/audit?action={{.FilterAction}}&actor={{.FilterActor}}&from={{.FilterFrom}}&to={{.FilterTo}}&page={{dec .Page}}" rel="prev">← Prev</a>
+  <a class="page-btn page-edge" href="/admin/audit?action={{.FilterAction}}&actor={{.FilterActor}}&entity_type={{.FilterEntityType}}&entity_id={{.FilterEntityID}}&ip={{.FilterIP}}&outcome={{.FilterOutcome}}&from={{.FilterFrom}}&to={{.FilterTo}}&page={{dec .Page}}" rel="prev">← Prev</a>
   {{else}}<span class="page-btn page-edge is-disabled">← Prev</span>{{end}}
   <span class="page-nums">Page {{.Page}} of {{.Pages}}</span>
   {{if lt .Page .Pages}}
-  <a class="page-btn page-edge" href="/admin/audit?action={{.FilterAction}}&actor={{.FilterActor}}&from={{.FilterFrom}}&to={{.FilterTo}}&page={{inc .Page}}" rel="next">Next →</a>
+  <a class="page-btn page-edge" href="/admin/audit?action={{.FilterAction}}&actor={{.FilterActor}}&entity_type={{.FilterEntityType}}&entity_id={{.FilterEntityID}}&ip={{.FilterIP}}&outcome={{.FilterOutcome}}&from={{.FilterFrom}}&to={{.FilterTo}}&page={{inc .Page}}" rel="next">Next →</a>
   {{else}}<span class="page-btn page-edge is-disabled">Next →</span>{{end}}
 </nav>
 {{end}}

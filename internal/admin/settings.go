@@ -272,6 +272,7 @@ func (a *Admin) handleNotificationTest(rw http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if a.notify == nil {
+		a.auditAsOutcome(r, "failure", "notifications.test", "notifications", "notifications not wired")
 		data.NotifyResult = "Notifications are not wired in this environment."
 		a.render(rw, http.StatusOK, "admin-settings", data)
 		return
@@ -280,8 +281,11 @@ func (a *Admin) handleNotificationTest(rw http.ResponseWriter, r *http.Request) 
 	sent, failed, sendErr := a.notify.TestSend(r.Context())
 	switch {
 	case sendErr != nil:
+		a.auditAsOutcome(r, "failure", "notifications.test", "notifications", "test send failed")
 		data.NotifyResult = "Test failed: " + capitalize(sendErr.Error())
 	default:
+		a.auditAs(r, "notifications.test", "notifications",
+			fmt.Sprintf("sent=%d failed=%d", sent, failed))
 		data.NotifyResult = fmt.Sprintf("Test sent to %d %s (%d failed).",
 			sent, plural(sent, "device", "devices"), failed)
 	}
@@ -344,11 +348,13 @@ func (a *Admin) handleWebhookTestFire(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !legacy.Configured {
+		a.auditAsOutcome(r, "failure", "webhook.test", "legacy_webhook", "no legacy webhook configured")
 		data.WebhookResult = "No legacy webhook configured; no request was sent."
 		a.render(rw, http.StatusOK, "admin-settings", data)
 		return
 	}
 	if !legacy.Active {
+		a.auditAsOutcome(r, "failure", "webhook.test", "legacy_webhook", "legacy webhook suppressed")
 		data.WebhookResult = "The legacy webhook is suppressed while a persisted endpoint is enabled. Manage endpoints at /admin/webhooks."
 		a.render(rw, http.StatusOK, "admin-settings", data)
 		return
@@ -376,11 +382,13 @@ func (a *Admin) handleWebhookTestFire(rw http.ResponseWriter, r *http.Request) {
 	payload := webhook.BuildPayload(entry, fmt.Sprintf("%s/e/%d", base, entry.ID))
 	status, err := a.hooks.SendTest(r.Context(), endpoint, payload)
 	if err != nil {
+		a.auditAsOutcome(r, "failure", "webhook.test", "legacy_webhook", "delivery failed host="+webhook.TargetHost(endpoint.URL))
 		a.logger.Warn("webhook test-fire failed", "error", err)
 		data.WebhookResult = "Test delivery failed: " + webhook.SanitiseError(err, endpoint.URL)
 		a.render(rw, http.StatusOK, "admin-settings", data)
 		return
 	}
+	a.auditAs(r, "webhook.test", "legacy_webhook", fmt.Sprintf("status=%d host=%s", status, webhook.TargetHost(endpoint.URL)))
 	data.WebhookResult = fmt.Sprintf("Test delivery returned HTTP %d.", status)
 	a.render(rw, http.StatusOK, "admin-settings", data)
 }
@@ -390,6 +398,7 @@ func (a *Admin) handleWebhookTestFire(rw http.ResponseWriter, r *http.Request) {
 // the settings page instead of a false confirmation.
 func (a *Admin) handleSearchRebuild(rw http.ResponseWriter, r *http.Request) {
 	if err := a.store.RebuildSearchIndex(r.Context()); err != nil {
+		a.auditAsOutcome(r, "failure", "search.rebuild", "search", "rebuild failed")
 		a.logger.Error("rebuild search index", "error", err)
 		data, pageErr := a.settingsPage(r, "Could not rebuild the search index. Try again.")
 		if pageErr != nil {
@@ -399,5 +408,6 @@ func (a *Admin) handleSearchRebuild(rw http.ResponseWriter, r *http.Request) {
 		a.render(rw, http.StatusInternalServerError, "admin-settings", data)
 		return
 	}
+	a.auditAs(r, "search.rebuild", "search", "index rebuilt")
 	http.Redirect(rw, r, "/admin/settings?rebuilt=1", http.StatusSeeOther)
 }

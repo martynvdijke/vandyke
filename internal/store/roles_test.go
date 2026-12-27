@@ -367,3 +367,109 @@ func TestAuditRecordListFiltersAndPagination(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditEnrichmentMigrationBackfillsLegacyRows(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "audit-legacy.db")
+	applyMigrationsBefore(t, path, "015_push_notifications.sql")
+
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO admin_audit (actor_name, action, subject, detail, ip, created_at)
+		 VALUES ('legacy', 'login.success', 'legacy', 'old row', '10.0.0.1', '2026-01-02T03:04:05Z')`); err != nil {
+		t.Fatalf("insert legacy audit row: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close raw db: %v", err)
+	}
+
+	st, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open with migrations: %v", err)
+	}
+	defer st.Close()
+
+	var applied int
+	if err := st.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM schema_migrations WHERE version = '016_audit_enrichment.sql'`).Scan(&applied); err != nil {
+		t.Fatalf("count 016 migration: %v", err)
+	}
+	if applied != 1 {
+		t.Fatalf("016 migration applied = %d, want 1", applied)
+	}
+
+	page, err := st.ListAudit(ctx, AuditFilter{Action: "login"})
+	if err != nil {
+		t.Fatalf("ListAudit legacy: %v", err)
+	}
+	if len(page.Entries) != 1 {
+		t.Fatalf("legacy rows = %d, want 1", len(page.Entries))
+	}
+	legacy := page.Entries[0]
+	if legacy.ActorName != "legacy" || legacy.Detail != "old row" || legacy.IP != "10.0.0.1" {
+		t.Fatalf("legacy row changed: %+v", legacy)
+	}
+	if legacy.Outcome != "success" || legacy.ActorType != "" || legacy.EntityType != "" {
+		t.Fatalf("legacy defaults = %+v", legacy)
+	}
+}
+
+func TestAuditRecordStructuredFieldsAndFilters(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+	actor := int64(9)
+	base := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	if err := st.RecordAudit(ctx, AuditRecord{
+		ActorID: &actor, ActorName: "owner", ActorType: "admin", ActorRole: "owner",
+		AuthMethod: "session", Action: "entry.update", Subject: "42",
+		Detail: "word=old->new", EntityType: "entry", EntityID: "42",
+		Summary: "owner updated entry #42", Outcome: "success",
+		Metadata: `{"entry_id":42}`, UserAgent: "TestAgent/1.0", IP: "203.0.113.5",
+		CreatedAt: base,
+	}); err != nil {
+		t.Fatalf("RecordAudit structured: %v", err)
+	}
+	if err := st.RecordAudit(ctx, AuditRecord{
+		ActorName: "guest", ActorType: "anonymous", AuthMethod: "password",
+		Action: "login.failure", EntityType: "admin", Outcome: "failure",
+		Detail: "invalid credentials", IP: "198.51.100.9", CreatedAt: base.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("RecordAudit failure: %v", err)
+	}
+	if err := st.RecordAudit(ctx, AuditRecord{
+		ActorName: "guest", ActorType: "anonymous", Action: "login.failure",
+		EntityType: "admin", Outcome: "denied", IP: "198.51.100.9",
+		CreatedAt: base.Add(2 * time.Hour),
+	}); err != nil {
+		t.Fatalf("RecordAudit denied: %v", err)
+	}
+
+	page, err := st.ListAudit(ctx, AuditFilter{EntityType: "entry", EntityID: "42", IP: "203.0.113", Outcome: "success"})
+	if err != nil {
+		t.Fatalf("ListAudit structured: %v", err)
+	}
+	if page.Total != 1 {
+		t.Fatalf("structured filter total = %d, want 1", page.Total)
+	}
+	got := page.Entries[0]
+	if got.ActorType != "admin" || got.ActorRole != "owner" || got.AuthMethod != "session" ||
+		got.EntityType != "entry" || got.EntityID != "42" || got.Summary != "owner updated entry #42" ||
+		got.Outcome != "success" || got.Metadata != `{"entry_id":42}` || got.UserAgent != "TestAgent/1.0" {
+		t.Fatalf("structured row = %+v", got)
+	}
+	if got.ActorID == nil || *got.ActorID != actor {
+		t.Fatalf("actor id = %v, want %d", got.ActorID, actor)
+	}
+
+	failures, err := st.ListAudit(ctx, AuditFilter{Outcome: "failure"})
+	if err != nil || failures.Total != 1 || failures.Entries[0].Outcome != "failure" {
+		t.Fatalf("failure filter = %+v (%v)", failures, err)
+	}
+	denied, err := st.ListAudit(ctx, AuditFilter{Outcome: "denied"})
+	if err != nil || denied.Total != 1 || denied.Entries[0].Outcome != "denied" {
+		t.Fatalf("denied filter = %+v (%v)", denied, err)
+	}
+}

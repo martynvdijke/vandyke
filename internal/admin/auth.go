@@ -69,6 +69,11 @@ func (a *Admin) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.FormValue("next"))
 	username := strings.TrimSpace(r.FormValue("username"))
 	if !a.loginLimiter.Allow("login:" + clientIP(r, a.cfg.TrustProxy)) {
+		a.writeAudit(r, store.AuditRecord{
+			ActorName: username, ActorType: "anonymous", AuthMethod: "password",
+			Action: "login.failure", EntityType: "admin",
+			Outcome: "denied", Detail: "rate limited", Summary: "login attempt rate limited",
+		})
 		rw.Header().Set("Retry-After", "60")
 		a.render(rw, http.StatusTooManyRequests, "login", loginPage{
 			Umami: a.settings.Current(), Next: next, Username: username, OIDC: a.oidc != nil,
@@ -80,7 +85,12 @@ func (a *Admin) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	if err != nil || !admin.HasPassword() || !auth.VerifyPassword(admin.PasswordHash, r.FormValue("password")) {
 		// A disabled account looks like a bad credential to the caller; the
 		// audit row still records the attempted username with no actor id.
-		a.recordAudit(r, nil, username, "login.failure", username, "invalid credentials")
+		a.writeAudit(r, store.AuditRecord{
+			ActorName: username, ActorType: "anonymous", AuthMethod: "password",
+			Action: "login.failure", EntityType: "admin", Subject: username,
+			Outcome: "failure", Detail: "invalid credentials",
+			Summary: "login failed for " + username,
+		})
 		a.render(rw, http.StatusUnauthorized, "login", loginPage{
 			Umami: a.settings.Current(), Next: next, Username: username, OIDC: a.oidc != nil,
 			Error: "Invalid username or password.",
@@ -91,7 +101,13 @@ func (a *Admin) handleLogin(rw http.ResponseWriter, r *http.Request) {
 		a.internalError(rw, err)
 		return
 	}
-	a.recordAudit(r, &admin.ID, adminActorName(admin), "login.success", admin.Username, "")
+	a.writeAudit(r, store.AuditRecord{
+		ActorID: &admin.ID, ActorName: adminActorName(admin), ActorType: "admin",
+		ActorRole: admin.Role, AuthMethod: "password", Action: "login.success",
+		EntityType: "admin", EntityID: strconv.FormatInt(admin.ID, 10),
+		Subject: admin.Username, Detail: "password",
+		Summary: adminActorName(admin) + " signed in with password",
+	})
 	http.Redirect(rw, r, next, http.StatusSeeOther)
 }
 
@@ -137,6 +153,12 @@ func (a *Admin) handleSetup(rw http.ResponseWriter, r *http.Request) {
 	token := r.FormValue("token")
 
 	fail := func(status int, message string) {
+		a.writeAudit(r, store.AuditRecord{
+			ActorName: username, ActorType: "anonymous", AuthMethod: "password",
+			Action: "admin.create", EntityType: "admin", EntityID: "",
+			Outcome: "failure", Detail: message,
+			Summary: "first-admin setup failed",
+		})
 		a.render(rw, status, "setup", setupPage{
 			Umami:         a.settings.Current(),
 			Error:         message,
@@ -181,7 +203,13 @@ func (a *Admin) handleSetup(rw http.ResponseWriter, r *http.Request) {
 		a.internalError(rw, err)
 		return
 	}
-	a.recordAudit(r, nil, username, "admin.create", strconv.FormatInt(admin.ID, 10), "first admin role=owner")
+	a.writeAudit(r, store.AuditRecord{
+		ActorName: username, ActorType: "anonymous", ActorRole: "owner",
+		AuthMethod: "password", Action: "admin.create",
+		EntityType: "admin", EntityID: strconv.FormatInt(admin.ID, 10),
+		Subject: strconv.FormatInt(admin.ID, 10), Detail: "first admin role=owner",
+		Summary: username + " created first admin #" + strconv.FormatInt(admin.ID, 10),
+	})
 	if err := a.startSession(rw, r, admin); err != nil {
 		a.internalError(rw, err)
 		return
@@ -225,6 +253,11 @@ func (a *Admin) handleOIDCCallback(rw http.ResponseWriter, r *http.Request) {
 	}
 	defer a.clearOIDCCookies(rw, r)
 	fail := func(message string) {
+		a.writeAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "oidc", Action: "login.failure",
+			EntityType: "admin", Outcome: "failure", Detail: message,
+			Summary: "OIDC sign-in failed: " + message,
+		})
 		a.render(rw, http.StatusBadRequest, "login", loginPage{
 			Umami: a.settings.Current(), OIDC: true, Error: message,
 		})
@@ -272,7 +305,13 @@ func (a *Admin) handleOIDCCallback(rw http.ResponseWriter, r *http.Request) {
 		a.internalError(rw, err)
 		return
 	}
-	a.recordAudit(r, &admin.ID, adminActorName(admin), "login.success", adminActorName(admin), "oidc")
+	a.writeAudit(r, store.AuditRecord{
+		ActorID: &admin.ID, ActorName: adminActorName(admin), ActorType: "admin",
+		ActorRole: admin.Role, AuthMethod: "oidc", Action: "login.success",
+		EntityType: "admin", EntityID: strconv.FormatInt(admin.ID, 10),
+		Subject: adminActorName(admin), Detail: "oidc",
+		Summary: adminActorName(admin) + " signed in with OIDC",
+	})
 	http.Redirect(rw, r, "/admin", http.StatusSeeOther)
 }
 
