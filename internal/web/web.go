@@ -888,6 +888,11 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 	ip := httpx.ClientIP(r, w.trustProxy)
 
 	if !w.limiter.Allow(ip) {
+		w.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "entry.create",
+			EntityType: "entry", Outcome: "denied", Detail: "rate limited",
+			Summary: "public entry creation rate limited",
+		})
 		w.metrics.IncRateLimited()
 		w.metrics.IncEntryAddition("rate_limited")
 		rw.Header().Set("Retry-After", strconv.Itoa(w.limiter.RetryAfterSeconds()))
@@ -941,6 +946,11 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := store.ValidateEntry(word, meaning, photo != nil); err != nil {
+		w.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "entry.create",
+			EntityType: "entry", Outcome: "failure", Detail: "validation failed: " + err.Error(),
+			Summary: "public entry creation rejected",
+		})
 		w.metrics.IncEntryAddition("invalid")
 		message := capitalize(err.Error())
 		if isHTMX {
@@ -951,6 +961,11 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := store.ValidatePerson(person); err != nil {
+		w.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "entry.create",
+			EntityType: "entry", Outcome: "failure", Detail: "validation failed: " + err.Error(),
+			Summary: "public entry creation rejected",
+		})
 		w.metrics.IncEntryAddition("invalid")
 		message := capitalize(err.Error())
 		if isHTMX {
@@ -964,6 +979,11 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 	entry, err := w.store.CreateEntry(r.Context(), word, meaning, person, photo)
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
+			w.recordAudit(r, store.AuditRecord{
+				ActorType: "anonymous", AuthMethod: "none", Action: "entry.create",
+				EntityType: "entry", Outcome: "failure", Detail: "duplicate entry",
+				Summary: "public entry creation rejected as duplicate",
+			})
 			w.metrics.IncEntryAddition("duplicate")
 			const message = "That entry is already in the ledger."
 			if isHTMX {
@@ -973,6 +993,11 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		w.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "entry.create",
+			EntityType: "entry", Outcome: "failure", Detail: "store error",
+			Summary: "public entry creation failed",
+		})
 		w.metrics.IncEntryAddition("error")
 		w.logger.Error("create entry", "error", err)
 		http.Error(rw, "could not add entry", http.StatusInternalServerError)
@@ -986,6 +1011,18 @@ func (w *Web) handleCreate(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.metrics.IncEntryAddition("created")
+	meta, _ := json.Marshal(map[string]any{
+		"entry_id": entry.ID, "word": entry.Word, "person": entry.Person,
+		"has_photo": entry.PhotoURL != "", "tags": len(tagIDs), "source": "web",
+	})
+	w.recordAudit(r, store.AuditRecord{
+		ActorType: "anonymous", AuthMethod: "none", Action: "entry.create",
+		EntityType: "entry", EntityID: strconv.FormatInt(entry.ID, 10),
+		Subject:  strconv.FormatInt(entry.ID, 10),
+		Detail:   "word=" + entry.Word,
+		Summary:  fmt.Sprintf("anonymous created entry #%d (%s)", entry.ID, entry.Word),
+		Metadata: string(meta), Outcome: "success",
+	})
 
 	// Fire-and-forget: emission returns immediately, so a slow receiver cannot
 	// delay or change this response.

@@ -279,17 +279,19 @@ func (a *API) writeCreatedEntry(rw http.ResponseWriter, r *http.Request, word, m
 	}
 	a.metrics.IncEntryAddition("created")
 	rw.Header().Set("Location", fmt.Sprintf("/api/v1/entries/%d", entry.ID))
-	// The public API carries no admin identity, so the audit row has a null
-	// actor and records the client IP instead.
-	if err := a.store.RecordAudit(r.Context(), store.AuditRecord{
-		Action:    "entry.create",
-		Subject:   strconv.FormatInt(entry.ID, 10),
-		Detail:    "word=" + entry.Word,
-		IP:        httpx.ClientIP(r, a.trustProxy),
-		CreatedAt: time.Now().UTC(),
-	}); err != nil {
-		a.logger.Error("record audit", "action", "entry.create", "error", err)
-	}
+	// The public API carries no admin identity, so the audit row records an
+	// anonymous actor with the client IP, entity id and safe metadata.
+	meta, _ := json.Marshal(map[string]any{
+		"entry_id": entry.ID, "word": entry.Word, "person": entry.Person,
+		"has_photo": entry.PhotoURL != "", "source": "api",
+	})
+	a.recordAudit(r, store.AuditRecord{
+		ActorType: "anonymous", AuthMethod: "none", Action: "entry.create",
+		EntityType: "entry", EntityID: strconv.FormatInt(entry.ID, 10),
+		Subject: strconv.FormatInt(entry.ID, 10), Detail: "word=" + entry.Word,
+		Summary:  fmt.Sprintf("anonymous created entry #%d (%s)", entry.ID, entry.Word),
+		Metadata: string(meta), Outcome: "success",
+	})
 	// Fire-and-forget: emission returns before any receiver is contacted.
 	base := httpx.BaseURL(r, a.publicBaseURL, a.trustProxy)
 	a.hooks.Emit(webhook.Change{Event: webhook.EventEntryCreated, Entry: entry, BaseURL: base})
@@ -447,6 +449,12 @@ func (a *API) rateLimited(next http.HandlerFunc) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		ip := httpx.ClientIP(r, a.trustProxy)
 		if !a.limiter.Allow(ip) {
+			a.recordAudit(r, store.AuditRecord{
+				ActorType: "anonymous", AuthMethod: "none", Action: "http.rate_limited",
+				EntityType: "request", Outcome: "denied",
+				Detail:  "rate limited " + r.Method + " " + r.URL.Path,
+				Summary: "request rate limited",
+			})
 			a.metrics.IncRateLimited()
 			a.metrics.IncEntryAddition("rate_limited")
 			rw.Header().Set("Retry-After", strconv.Itoa(a.limiter.RetryAfterSeconds()))

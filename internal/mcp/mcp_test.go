@@ -1028,3 +1028,47 @@ func TestMCP_Tags(t *testing.T) {
 		t.Errorf("strict update_tag args: isErr=%v text=%q", isErr, text)
 	}
 }
+
+func TestMCP_AuditAuthFailureAndActorFields(t *testing.T) {
+	fx := newFixture(t)
+
+	// Rejected bearer attempt records an anonymous failure without the token.
+	req := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	req.Header.Set("Authorization", "Bearer wrong-secret-token")
+	req.Header.Set("User-Agent", "MCPAudit/1.0")
+	rec := httptest.NewRecorder()
+	fx.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad bearer = %d, want 401", rec.Code)
+	}
+	fails := auditActions(t, fx.store, "mcp.auth.failure")
+	if len(fails) != 1 {
+		t.Fatalf("mcp.auth.failure rows = %d, want 1", len(fails))
+	}
+	fail := fails[0]
+	if fail.ActorType != "anonymous" || fail.AuthMethod != "bearer" ||
+		fail.Outcome != "failure" || fail.EntityType != "mcp" ||
+		fail.IP == "" || fail.UserAgent != "MCPAudit/1.0" {
+		t.Fatalf("mcp auth failure audit = %+v", fail)
+	}
+	if strings.Contains(fail.Detail, "wrong-secret-token") || strings.Contains(fail.Summary, "wrong-secret-token") {
+		t.Fatalf("mcp auth failure audit leaked token: %+v", fail)
+	}
+
+	// Successful write records api_token/bearer actor fields.
+	if _, isErr, text := callTool(t, fx.mux, "create_entry", map[string]any{
+		"word": "auditmcp", "meaning": "audit mcp",
+	}); isErr {
+		t.Fatalf("create_entry error: %s", text)
+	}
+	rows := auditActions(t, fx.store, "entry.create")
+	if len(rows) == 0 {
+		t.Fatal("entry.create audit row was not recorded")
+	}
+	row := rows[len(rows)-1]
+	if row.ActorName != "mcp" || row.ActorType != "api_token" ||
+		row.ActorRole != "editor" || row.AuthMethod != "bearer" ||
+		row.EntityType != "entry" || row.EntityID == "" || row.Outcome != "success" {
+		t.Fatalf("mcp entry.create audit = %+v", row)
+	}
+}

@@ -65,6 +65,7 @@ type Server struct {
 	hooks         *webhook.Engine
 	notifier      *notify.Notifier
 	publicBaseURL string
+	trustProxy    bool
 }
 
 // New builds an MCP server. An empty token disables authentication entirely:
@@ -85,6 +86,10 @@ func (s *Server) SetDelivery(hooks *webhook.Engine, notifier *notify.Notifier, p
 	s.notifier = notifier
 	s.publicBaseURL = strings.TrimRight(publicBaseURL, "/")
 }
+
+// SetTrustProxy tells the MCP server whether X-Forwarded-For may be trusted
+// when recording the client IP in audit rows.
+func (s *Server) SetTrustProxy(trustProxy bool) { s.trustProxy = trustProxy }
 
 // Register wires the MCP endpoint into mux.
 func (s *Server) Register(mux *http.ServeMux) {
@@ -141,6 +146,7 @@ func (s *Server) Handle(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	if !s.authorized(r) {
+		s.recordAuthFailure(r)
 		rw.Header().Set("WWW-Authenticate", "Bearer")
 		rw.Header().Set("Cache-Control", "no-store")
 		writeRPCError(rw, http.StatusUnauthorized, -32001, "unauthorized")
@@ -191,8 +197,9 @@ func (s *Server) Handle(rw http.ResponseWriter, r *http.Request) {
 
 	rw.Header().Set("MCP-Protocol-Version", negotiateProtocol(req))
 
-	ctx := context.WithValue(r.Context(), clientIPKey{}, httpx.ClientIP(r, false))
-	ctx = context.WithValue(ctx, baseURLKey{}, httpx.BaseURL(r, s.publicBaseURL, false))
+	ctx := context.WithValue(r.Context(), clientIPKey{}, httpx.ClientIP(r, s.trustProxy))
+	ctx = context.WithValue(ctx, baseURLKey{}, httpx.BaseURL(r, s.publicBaseURL, s.trustProxy))
+	ctx = context.WithValue(ctx, userAgentKey{}, truncateAuditUserAgent(r.UserAgent()))
 	result, rpcErr := s.dispatch(ctx, req)
 	if rpcErr != nil {
 		writeJSON(rw, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: rpcErr})
@@ -508,6 +515,7 @@ func decodeStrictArgs(raw json.RawMessage, dst any) error {
 
 type clientIPKey struct{}
 type baseURLKey struct{}
+type userAgentKey struct{}
 
 func clientIPFromContext(ctx context.Context) string {
 	ip, _ := ctx.Value(clientIPKey{}).(string)
@@ -517,6 +525,11 @@ func clientIPFromContext(ctx context.Context) string {
 func baseURLFromContext(ctx context.Context) string {
 	base, _ := ctx.Value(baseURLKey{}).(string)
 	return base
+}
+
+func userAgentFromContext(ctx context.Context) string {
+	ua, _ := ctx.Value(userAgentKey{}).(string)
+	return ua
 }
 
 func clampLimit(limit, def, max int) int {
@@ -790,17 +803,56 @@ func (s *Server) toolRandomEntry(ctx context.Context, rawArgs json.RawMessage) (
 	return map[string]any{"entry": entry}, nil
 }
 
+const maxAuditUserAgent = 256
+
+func truncateAuditUserAgent(ua string) string {
+	ua = strings.TrimSpace(ua)
+	if len(ua) > maxAuditUserAgent {
+		return ua[:maxAuditUserAgent]
+	}
+	return ua
+}
+
 func (s *Server) recordAudit(ctx context.Context, action, subject, detail string) {
+	entityType, _, _ := strings.Cut(action, ".")
 	rec := store.AuditRecord{
-		ActorName: auditActorName,
-		Action:    action,
-		Subject:   subject,
-		Detail:    detail,
-		IP:        clientIPFromContext(ctx),
-		CreatedAt: time.Now().UTC(),
+		ActorName:  auditActorName,
+		ActorType:  "api_token",
+		ActorRole:  "editor",
+		AuthMethod: "bearer",
+		Action:     action,
+		Subject:    subject,
+		Detail:     detail,
+		EntityType: entityType,
+		EntityID:   subject,
+		Summary:    detail,
+		Outcome:    "success",
+		UserAgent:  userAgentFromContext(ctx),
+		IP:         clientIPFromContext(ctx),
+		CreatedAt:  time.Now().UTC(),
 	}
 	if err := s.store.RecordAudit(ctx, rec); err != nil {
 		s.logger.Error("mcp record audit", "action", action, "error", err)
+	}
+}
+
+// recordAuthFailure logs a rejected MCP bearer attempt without any token
+// material.
+func (s *Server) recordAuthFailure(r *http.Request) {
+	ua := truncateAuditUserAgent(r.UserAgent())
+	if err := s.store.RecordAudit(r.Context(), store.AuditRecord{
+		ActorType:  "anonymous",
+		AuthMethod: "bearer",
+		Action:     "mcp.auth.failure",
+		EntityType: "mcp",
+		Outcome:    "failure",
+		Detail:     "invalid or missing bearer token",
+		Summary:    "MCP authentication failed",
+		UserAgent:  ua,
+		IP:         httpx.ClientIP(r, s.trustProxy),
+		CreatedAt:  time.Now().UTC(),
+	}); err != nil {
+		s.logger.Error("mcp auth failure audit", "error", err)
 	}
 }
 

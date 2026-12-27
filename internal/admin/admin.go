@@ -170,6 +170,7 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/sessions/revoke-all", a.withCSRF(maxAdminFormBytes, a.handleRevokeAllSessions))
 
 	mux.HandleFunc("GET /admin/audit", a.requireOwner(a.handleAudit))
+	mux.HandleFunc("GET /admin/audit.json", a.requireOwner(a.handleAuditJSON))
 
 	mux.HandleFunc("GET /admin/export.json", a.requireAuth(a.handleExportJSON))
 	mux.HandleFunc("GET /admin/export.csv", a.requireAuth(a.handleExportCSV))
@@ -215,6 +216,7 @@ func (a *Admin) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 func (a *Admin) requireOwner(next http.HandlerFunc) http.HandlerFunc {
 	return a.requireAuth(func(rw http.ResponseWriter, r *http.Request) {
 		if !stateFrom(r).Admin.IsOwner() {
+			a.auditAsOutcome(r, "denied", "authz.denied", r.URL.Path, "owner role required")
 			http.Error(rw, "owner role required", http.StatusForbidden)
 			return
 		}
@@ -256,6 +258,7 @@ func (a *Admin) csrfOnly(maxBytes int64, next http.HandlerFunc) http.HandlerFunc
 		}
 		state := stateFrom(r)
 		if !auth.TokensEqual(r.FormValue("csrf"), state.Session.CSRFToken) {
+			a.auditAsOutcome(r, "denied", "authz.csrf_denied", r.URL.Path, "invalid or missing CSRF token")
 			http.Error(rw, "invalid or missing CSRF token", http.StatusForbidden)
 			return
 		}

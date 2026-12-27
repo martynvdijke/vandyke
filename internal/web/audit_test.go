@@ -147,3 +147,58 @@ func TestEntryPersonChipsLinkToPersonPage(t *testing.T) {
 func storeListParams(query string) store.ListParams {
 	return store.ListParams{Query: query, PerPage: 100}
 }
+
+func TestPublicEntryCreationAuditedWithIPAndEntity(t *testing.T) {
+	srv, st := newTestWebWithStore(t, config.Umami{}, ratelimit.New(1000, 100))
+	status, _, _ := postForm(t, srv, url.Values{
+		"word":    {"audit-public"},
+		"meaning": {"created via the public form"},
+		"person":  {"Public Person"},
+	}, map[string]string{"User-Agent": "WebAudit/1.0"})
+	if status != http.StatusSeeOther {
+		t.Fatalf("create status = %d, want 303", status)
+	}
+	page, err := st.ListEntries(context.Background(), storeListParams("audit-public"))
+	if err != nil || len(page.Entries) != 1 {
+		t.Fatalf("created entry lookup = %+v (%v)", page, err)
+	}
+	entry := page.Entries[0]
+
+	rows, err := st.ListAudit(context.Background(), store.AuditFilter{Action: "entry.create"})
+	if err != nil {
+		t.Fatalf("ListAudit: %v", err)
+	}
+	if rows.Total != 1 || len(rows.Entries) != 1 {
+		t.Fatalf("entry.create audit rows = %d, want 1", rows.Total)
+	}
+	row := rows.Entries[0]
+	if row.ActorType != "anonymous" || row.AuthMethod != "none" || row.Outcome != "success" {
+		t.Fatalf("actor/outcome fields = %+v", row)
+	}
+	if row.EntityType != "entry" || row.EntityID != strconv.FormatInt(entry.ID, 10) {
+		t.Fatalf("entity = %q #%q, want entry #%d", row.EntityType, row.EntityID, entry.ID)
+	}
+	if row.IP == "" {
+		t.Fatal("public entry audit row has no IP")
+	}
+	if row.UserAgent != "WebAudit/1.0" {
+		t.Fatalf("user agent = %q, want WebAudit/1.0", row.UserAgent)
+	}
+	if !strings.Contains(row.Metadata, `"word":"audit-public"`) ||
+		!strings.Contains(row.Metadata, `"person":"Public Person"`) {
+		t.Fatalf("metadata = %q, want safe entry fields", row.Metadata)
+	}
+
+	// A rejected submission is recorded as a failure with no entry created.
+	status, _, _ = postForm(t, srv, url.Values{"word": {""}, "meaning": {"missing word"}}, nil)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid create status = %d, want 422", status)
+	}
+	rows, err = st.ListAudit(context.Background(), store.AuditFilter{Action: "entry.create", Outcome: "failure"})
+	if err != nil || rows.Total != 1 {
+		t.Fatalf("failed entry.create audits = %+v (%v)", rows, err)
+	}
+	if rows.Entries[0].EntityType != "entry" || rows.Entries[0].EntityID != "" {
+		t.Fatalf("rejected entry audit entity = %+v", rows.Entries[0])
+	}
+}

@@ -116,6 +116,7 @@ func (a *Admin) handleImport(rw http.ResponseWriter, r *http.Request) {
 
 	rows, err := parseImport(data)
 	if err != nil {
+		a.auditAsOutcome(r, "failure", "import.apply", "", "import file refused: "+err.Error())
 		var refused importStatusError
 		if errors.As(err, &refused) {
 			http.Error(rw, refused.message, refused.status)
@@ -150,6 +151,8 @@ func (a *Admin) handleImport(rw http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var rowErr *store.ImportRowError
 		if errors.As(err, &rowErr) {
+			a.auditAsOutcome(r, "failure", "import.apply", "",
+				fmt.Sprintf("conflict=%s row=%d failed", conflict, rowErr.Index+1))
 			a.render(rw, http.StatusUnprocessableEntity, "admin-import-result", importResultData{
 				Admin:    state.Admin,
 				Umami:    a.settings.Current(),
@@ -164,6 +167,8 @@ func (a *Admin) handleImport(rw http.ResponseWriter, r *http.Request) {
 		a.internalError(rw, err)
 		return
 	}
+	a.auditAs(r, "import.apply", "",
+		fmt.Sprintf("conflict=%s created=%d skipped=%d replaced=%d", conflict, result.Created, result.Skipped, result.Replaced))
 	a.render(rw, http.StatusOK, "admin-import-result", importResultData{
 		Admin:    state.Admin,
 		Umami:    a.settings.Current(),

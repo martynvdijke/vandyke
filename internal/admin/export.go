@@ -73,6 +73,7 @@ func (a *Admin) handleExportJSON(rw http.ResponseWriter, r *http.Request) {
 	}
 	at := time.Now().UTC()
 	setExportHeaders(rw, "application/json; charset=utf-8", ".json", at)
+	a.auditAs(r, "export.json", "", fmt.Sprintf("entries=%d", len(rows)))
 	httpx.WriteJSON(rw, http.StatusOK, buildExportEnvelope(rows, at))
 }
 
@@ -84,6 +85,7 @@ func (a *Admin) handleExportCSV(rw http.ResponseWriter, r *http.Request) {
 	}
 	at := time.Now().UTC()
 	setExportHeaders(rw, "text/csv; charset=utf-8", ".csv", at)
+	a.auditAs(r, "export.csv", "", fmt.Sprintf("entries=%d", len(rows)))
 	rw.WriteHeader(http.StatusOK)
 
 	w := csv.NewWriter(rw)
@@ -130,6 +132,7 @@ func (a *Admin) handleExportZIP(rw http.ResponseWriter, r *http.Request) {
 	}
 	at := time.Now().UTC()
 	setExportHeaders(rw, "application/zip", ".zip", at)
+	a.auditAs(r, "export.zip", "", fmt.Sprintf("entries=%d", len(rows)))
 
 	zw := zip.NewWriter(rw)
 	envelope := buildExportEnvelope(rows, at)

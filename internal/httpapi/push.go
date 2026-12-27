@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"vandyke.thor.edu/vandyke/internal/auth"
@@ -79,12 +81,22 @@ func (a *API) handleUpsertPushDevice(rw http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(rw, r.Body, maxPushDeviceBody)
 	var input pushDeviceRequest
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "device", AuthMethod: "device", Action: "push.device.register",
+			EntityType: "push_device", Outcome: "failure", Detail: "invalid request body",
+			Summary: "push device registration rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "request body must be JSON: {\"token\": \"...\", \"platform\": \"android\"}")
 		return
 	}
 
 	token := strings.TrimSpace(input.Token)
 	if token == "" {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "device", AuthMethod: "device", Action: "push.device.register",
+			EntityType: "push_device", Outcome: "failure", Detail: "missing token",
+			Summary: "push device registration rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "token is required")
 		return
 	}
@@ -93,6 +105,11 @@ func (a *API) handleUpsertPushDevice(rw http.ResponseWriter, r *http.Request) {
 		platform = "android"
 	}
 	if platform != "android" {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "device", AuthMethod: "device", Action: "push.device.register",
+			EntityType: "push_device", Outcome: "failure", Detail: "unsupported platform",
+			Summary: "push device registration rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "platform must be android")
 		return
 	}
@@ -104,10 +121,26 @@ func (a *API) handleUpsertPushDevice(rw http.ResponseWriter, r *http.Request) {
 		AppVersion: strings.TrimSpace(input.AppVersion),
 	})
 	if err != nil {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "device", AuthMethod: "device", Action: "push.device.register",
+			EntityType: "push_device", Outcome: "failure", Detail: "store error",
+			Summary: "push device registration failed",
+		})
 		a.logger.Error("upsert push device", "error", err)
 		httpx.WriteError(rw, http.StatusInternalServerError, "internal_error", "could not register the device")
 		return
 	}
+	meta, _ := json.Marshal(map[string]any{
+		"platform": device.Platform, "device_name": device.DeviceName,
+		"app_version": device.AppVersion,
+	})
+	a.recordAudit(r, store.AuditRecord{
+		ActorType: "device", AuthMethod: "device", Action: "push.device.register",
+		ActorName: device.DeviceName, EntityType: "push_device",
+		EntityID: strconv.FormatInt(device.ID, 10), Subject: strconv.FormatInt(device.ID, 10),
+		Detail: "platform=" + device.Platform, Metadata: string(meta),
+		Summary: fmt.Sprintf("device #%d registered (%s)", device.ID, device.Platform),
+	})
 	httpx.WriteJSON(rw, http.StatusCreated, map[string]int64{"id": device.ID})
 }
 
@@ -118,19 +151,39 @@ func (a *API) handleDeletePushDevice(rw http.ResponseWriter, r *http.Request) {
 		Token string `json:"token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "device", AuthMethod: "device", Action: "push.device.delete",
+			EntityType: "push_device", Outcome: "failure", Detail: "invalid request body",
+			Summary: "push device removal rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "request body must be JSON: {\"token\": \"...\"}")
 		return
 	}
 	token := strings.TrimSpace(input.Token)
 	if token == "" {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "device", AuthMethod: "device", Action: "push.device.delete",
+			EntityType: "push_device", Outcome: "failure", Detail: "missing token",
+			Summary: "push device removal rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "token is required")
 		return
 	}
 	if err := a.store.DeletePushDevice(r.Context(), token); err != nil {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "device", AuthMethod: "device", Action: "push.device.delete",
+			EntityType: "push_device", Outcome: "failure", Detail: "store error",
+			Summary: "push device removal failed",
+		})
 		a.logger.Error("delete push device", "error", err)
 		httpx.WriteError(rw, http.StatusInternalServerError, "internal_error", "could not remove the device")
 		return
 	}
+	a.recordAudit(r, store.AuditRecord{
+		ActorType: "device", AuthMethod: "device", Action: "push.device.delete",
+		EntityType: "push_device", Detail: "device token removed",
+		Summary: "push device removed",
+	})
 	rw.WriteHeader(http.StatusNoContent)
 }
 
@@ -148,6 +201,11 @@ func (a *API) handleUpsertWebPushSubscription(rw http.ResponseWriter, r *http.Re
 	r.Body = http.MaxBytesReader(rw, r.Body, maxPushSubscriptionBody)
 	var input webPushSubscriptionRequest
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "push.subscription.register",
+			EntityType: "web_push_subscription", Outcome: "failure", Detail: "invalid request body",
+			Summary: "web push subscription rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "request body must be JSON: {\"endpoint\": \"...\", \"keys\": {...}}")
 		return
 	}
@@ -155,21 +213,48 @@ func (a *API) handleUpsertWebPushSubscription(rw http.ResponseWriter, r *http.Re
 	endpoint := strings.TrimSpace(input.Endpoint)
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "push.subscription.register",
+			EntityType: "web_push_subscription", Outcome: "failure", Detail: "invalid endpoint",
+			Summary: "web push subscription rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "endpoint must be an absolute https URL")
 		return
 	}
 	p256dh := strings.TrimSpace(input.Keys.P256DH)
 	authKey := strings.TrimSpace(input.Keys.Auth)
 	if p256dh == "" || authKey == "" {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "push.subscription.register",
+			EntityType: "web_push_subscription", Outcome: "failure", Detail: "missing subscription keys",
+			Summary: "web push subscription rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "keys.p256dh and keys.auth are required")
 		return
 	}
 
-	var adminID *int64
+	var (
+		adminID    *int64
+		adminName  string
+		adminRole  string
+		adminType  = "anonymous"
+		authMethod = "none"
+	)
 	if cookie, cookieErr := r.Cookie(adminSessionCookie); cookieErr == nil && cookie.Value != "" {
 		if info, sessionErr := a.store.GetSession(r.Context(), auth.HashToken(cookie.Value)); sessionErr == nil {
 			id := info.Admin.ID
 			adminID = &id
+			adminType = "admin"
+			authMethod = "session"
+			adminRole = info.Admin.Role
+			switch {
+			case info.Admin.Username != "":
+				adminName = info.Admin.Username
+			case info.Admin.DisplayName != "":
+				adminName = info.Admin.DisplayName
+			default:
+				adminName = info.Admin.Email
+			}
 		}
 	}
 
@@ -181,10 +266,25 @@ func (a *API) handleUpsertWebPushSubscription(rw http.ResponseWriter, r *http.Re
 		AdminID:   adminID,
 	})
 	if err != nil {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: adminType, AuthMethod: authMethod, Action: "push.subscription.register",
+			ActorID: adminID, ActorName: adminName, ActorRole: adminRole,
+			EntityType: "web_push_subscription", Outcome: "failure", Detail: "store error",
+			Summary: "web push subscription registration failed",
+		})
 		a.logger.Error("upsert web push subscription", "error", err)
 		httpx.WriteError(rw, http.StatusInternalServerError, "internal_error", "could not register the subscription")
 		return
 	}
+	meta, _ := json.Marshal(map[string]any{"endpoint_host": parsed.Host})
+	a.recordAudit(r, store.AuditRecord{
+		ActorType: adminType, AuthMethod: authMethod, ActorID: adminID,
+		ActorName: adminName, ActorRole: adminRole,
+		Action: "push.subscription.register", EntityType: "web_push_subscription",
+		EntityID: strconv.FormatInt(sub.ID, 10), Subject: strconv.FormatInt(sub.ID, 10),
+		Detail: "host=" + parsed.Host, Metadata: string(meta),
+		Summary: fmt.Sprintf("web push subscription #%d registered", sub.ID),
+	})
 	httpx.WriteJSON(rw, http.StatusCreated, map[string]int64{"id": sub.ID})
 }
 
@@ -196,19 +296,43 @@ func (a *API) handleDeleteWebPushSubscription(rw http.ResponseWriter, r *http.Re
 		Endpoint string `json:"endpoint"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "push.subscription.delete",
+			EntityType: "web_push_subscription", Outcome: "failure", Detail: "invalid request body",
+			Summary: "web push subscription removal rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "request body must be JSON: {\"endpoint\": \"...\"}")
 		return
 	}
 	endpoint := strings.TrimSpace(input.Endpoint)
 	if endpoint == "" {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "push.subscription.delete",
+			EntityType: "web_push_subscription", Outcome: "failure", Detail: "missing endpoint",
+			Summary: "web push subscription removal rejected",
+		})
 		httpx.WriteError(rw, http.StatusBadRequest, "invalid_request", "endpoint is required")
 		return
 	}
 	if err := a.store.DeleteWebPushSubscription(r.Context(), endpoint); err != nil {
+		a.recordAudit(r, store.AuditRecord{
+			ActorType: "anonymous", AuthMethod: "none", Action: "push.subscription.delete",
+			EntityType: "web_push_subscription", Outcome: "failure", Detail: "store error",
+			Summary: "web push subscription removal failed",
+		})
 		a.logger.Error("delete web push subscription", "error", err)
 		httpx.WriteError(rw, http.StatusInternalServerError, "internal_error", "could not remove the subscription")
 		return
 	}
+	detail := "subscription removed"
+	if parsed, parseErr := url.Parse(endpoint); parseErr == nil && parsed.Host != "" {
+		detail = "host=" + parsed.Host
+	}
+	a.recordAudit(r, store.AuditRecord{
+		ActorType: "anonymous", AuthMethod: "none", Action: "push.subscription.delete",
+		EntityType: "web_push_subscription", Detail: detail,
+		Summary: "web push subscription removed",
+	})
 	rw.WriteHeader(http.StatusNoContent)
 }
 

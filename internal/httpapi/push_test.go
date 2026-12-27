@@ -284,3 +284,117 @@ func TestPushConfigDisabledWhenMasterOff(t *testing.T) {
 		t.Fatal("enabled = true, want false when the master switch is off")
 	}
 }
+
+func TestPushMutationsAuditedWithoutSecrets(t *testing.T) {
+	srv, st, _, _ := newPushTestAPI(t)
+	ctx := t.Context()
+
+	deviceToken := "SECRET-FCM-DEVICE-TOKEN-123"
+	reqBody := `{"token":"` + deviceToken + `","platform":"android","device_name":"Pixel 9","app_version":"1.2.3"}`
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/push/devices", strings.NewReader(reqBody))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "PushAudit/1.0")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST device: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("device register = %d, want 201", resp.StatusCode)
+	}
+
+	endpoint := "https://push.example.test/SECRET-ENDPOINT-TOKEN"
+	subBody := `{"endpoint":"` + endpoint + `","keys":{"p256dh":"SECRET-P256DH-KEY","auth":"SECRET-AUTH-KEY"}}`
+	resp, err = http.Post(srv.URL+"/api/v1/push/subscriptions", "application/json", strings.NewReader(subBody))
+	if err != nil {
+		t.Fatalf("POST subscription: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("subscription register = %d, want 201", resp.StatusCode)
+	}
+
+	delReq, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/v1/push/devices",
+		strings.NewReader(`{"token":"`+deviceToken+`"}`))
+	delReq.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(delReq)
+	if err != nil {
+		t.Fatalf("DELETE device: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("device delete = %d, want 204", resp.StatusCode)
+	}
+	delSubReq, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/v1/push/subscriptions",
+		strings.NewReader(`{"endpoint":"`+endpoint+`"}`))
+	delSubReq.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(delSubReq)
+	if err != nil {
+		t.Fatalf("DELETE subscription: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("subscription delete = %d, want 204", resp.StatusCode)
+	}
+
+	rows, err := st.ListAudit(ctx, store.AuditFilter{PerPage: 100})
+	if err != nil {
+		t.Fatalf("ListAudit: %v", err)
+	}
+	seen := map[string]store.AuditEntry{}
+	for _, row := range rows.Entries {
+		seen[row.Action] = row
+	}
+	for action, outcome := range map[string]string{
+		"push.device.register":       "success",
+		"push.device.delete":         "success",
+		"push.subscription.register": "success",
+		"push.subscription.delete":   "success",
+	} {
+		row, ok := seen[action]
+		if !ok {
+			t.Errorf("audit action %q missing", action)
+			continue
+		}
+		if row.Outcome != outcome || row.IP == "" || row.EntityType == "" {
+			t.Errorf("audit row %q = %+v", action, row)
+		}
+	}
+	reg := seen["push.device.register"]
+	if reg.ActorType != "device" || reg.AuthMethod != "device" || reg.EntityID == "" ||
+		reg.UserAgent != "PushAudit/1.0" || reg.EntityType != "push_device" {
+		t.Errorf("device register audit = %+v", reg)
+	}
+	sub := seen["push.subscription.register"]
+	if sub.EntityType != "web_push_subscription" || sub.EntityID == "" ||
+		!strings.Contains(sub.Metadata, "push.example.test") {
+		t.Errorf("subscription register audit = %+v", sub)
+	}
+
+	secrets := []string{deviceToken, "SECRET-ENDPOINT-TOKEN", "SECRET-P256DH-KEY", "SECRET-AUTH-KEY"}
+	for _, row := range rows.Entries {
+		joined := strings.Join([]string{row.Detail, row.Summary, row.Metadata, row.Subject, row.UserAgent, row.EntityID}, " ")
+		for _, secret := range secrets {
+			if strings.Contains(joined, secret) {
+				t.Fatalf("audit row %s leaked secret %q: %+v", row.Action, secret, row)
+			}
+		}
+	}
+
+	// A malformed registration is recorded as a failure.
+	resp, err = http.Post(srv.URL+"/api/v1/push/devices", "application/json", strings.NewReader(`{"platform":"android"}`))
+	if err != nil {
+		t.Fatalf("POST invalid device: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid device = %d, want 400", resp.StatusCode)
+	}
+	failed, err := st.ListAudit(ctx, store.AuditFilter{Action: "push.device.register", Outcome: "failure"})
+	if err != nil || failed.Total != 1 {
+		t.Fatalf("failed device audits = %+v (%v)", failed, err)
+	}
+}

@@ -61,19 +61,23 @@ func (a *Admin) handleAccountPassword(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	if !state.Admin.HasPassword() {
+		a.auditAsOutcome(r, "failure", "admin.password_change", fmt.Sprintf("%d", state.Admin.ID), "OIDC account has no local password")
 		fail(http.StatusBadRequest, "This account signs in through the identity provider.")
 		return
 	}
 	if !auth.VerifyPassword(state.Admin.PasswordHash, current) {
+		a.auditAsOutcome(r, "failure", "admin.password_change", fmt.Sprintf("%d", state.Admin.ID), "current password incorrect")
 		fail(http.StatusUnprocessableEntity, "The current password is incorrect.")
 		return
 	}
 	if len(next) < minPasswordLen || len(next) > 200 {
+		a.auditAsOutcome(r, "failure", "admin.password_change", fmt.Sprintf("%d", state.Admin.ID), "new password policy rejected")
 		fail(http.StatusUnprocessableEntity,
 			fmt.Sprintf("Password must be between %d and 200 characters.", minPasswordLen))
 		return
 	}
 	if next != confirm {
+		a.auditAsOutcome(r, "failure", "admin.password_change", fmt.Sprintf("%d", state.Admin.ID), "new password confirmation mismatch")
 		fail(http.StatusUnprocessableEntity, "The new passwords do not match.")
 		return
 	}
@@ -87,6 +91,7 @@ func (a *Admin) handleAccountPassword(rw http.ResponseWriter, r *http.Request) {
 		a.internalError(rw, err)
 		return
 	}
+	a.auditAs(r, "admin.password_change", fmt.Sprintf("%d", state.Admin.ID), "self-service password changed; other sessions revoked")
 	http.Redirect(rw, r, "/admin/account?flash=password-changed", http.StatusSeeOther)
 }
 
@@ -105,5 +110,7 @@ func (a *Admin) handleAccountNotifications(rw http.ResponseWriter, r *http.Reque
 		a.internalError(rw, err)
 		return
 	}
+	a.auditAs(r, "account.notifications_update", fmt.Sprintf("%d", state.Admin.ID),
+		fmt.Sprintf("realtime=%t web_push=%t entry_created=%t", prefs.Realtime, prefs.WebPush, prefs.EntryCreated))
 	http.Redirect(rw, r, "/admin/account?flash=notifications-saved", http.StatusSeeOther)
 }
