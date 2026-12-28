@@ -28,6 +28,7 @@ Future<ProviderContainer> _pumpSheet(
   Widget child, {
   PhotoPicker? picker,
   CameraPermissionRequest? cameraPermission,
+  PhotoSaver? saver,
   UrlSharer? sharer,
   ApiClient? client,
 }) async {
@@ -43,6 +44,7 @@ Future<ProviderContainer> _pumpSheet(
       if (picker != null) photoPickerProvider.overrideWithValue(picker),
       if (cameraPermission != null)
         cameraPermissionProvider.overrideWithValue(cameraPermission),
+      if (saver != null) photoSaverProvider.overrideWithValue(saver),
       if (sharer != null) urlSharerProvider.overrideWithValue(sharer),
     ],
   );
@@ -111,6 +113,61 @@ void main() {
 
     expect(find.byKey(_previewKey), findsNothing);
     expect(find.text('PHOTO EVIDENCE (OPTIONAL)'), findsOneWidget);
+  });
+
+  testWidgets('a camera capture is saved to the device gallery', (
+    tester,
+  ) async {
+    final saved = <String>[];
+    await _pumpSheet(
+      tester,
+      const LogMisspellingSheet(),
+      cameraPermission: () async => true,
+      picker: (source) async => XFile(photoFile.path),
+      saver: (path) async => saved.add(path),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('photo-camera')));
+    await tester.pumpAndSettle();
+
+    expect(saved, [photoFile.path]);
+    expect(find.byKey(_previewKey), findsOneWidget);
+  });
+
+  testWidgets('a gallery pick is not saved back to the gallery', (
+    tester,
+  ) async {
+    var saves = 0;
+    await _pumpSheet(
+      tester,
+      const LogMisspellingSheet(),
+      picker: (source) async => XFile(photoFile.path),
+      saver: (path) async => saves++,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('photo-gallery')));
+    await tester.pumpAndSettle();
+
+    expect(saves, 0);
+    expect(find.byKey(_previewKey), findsOneWidget);
+  });
+
+  testWidgets('a failed gallery save still attaches the captured photo', (
+    tester,
+  ) async {
+    await _pumpSheet(
+      tester,
+      const LogMisspellingSheet(),
+      cameraPermission: () async => true,
+      picker: (source) async => XFile(photoFile.path),
+      saver: (path) async => throw Exception('gallery denied'),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('photo-camera')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(_previewKey), findsOneWidget);
+    expect(find.textContaining('Could not save the photo'), findsOneWidget);
   });
 
   testWidgets('a denied camera permission explains itself and keeps state', (
@@ -213,4 +270,19 @@ void main() {
     expect(find.text('That ledger entry could not be found.'), findsOneWidget);
     expect(find.text('Try again'), findsNothing);
   });
+
+  test(
+    'AndroidManifest allows saving captures to the gallery on API <= 29',
+    () {
+      final manifest = File('android/app/src/main/AndroidManifest.xml')
+          .readAsStringSync();
+      expect(
+        manifest,
+        contains(
+          'android:name="android.permission.WRITE_EXTERNAL_STORAGE" '
+          'android:maxSdkVersion="29"',
+        ),
+      );
+    },
+  );
 }

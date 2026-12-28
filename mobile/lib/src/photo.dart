@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -35,3 +36,11 @@ Future<bool> requestCameraPermission() async {
 final cameraPermissionProvider = Provider<CameraPermissionRequest>(
   (ref) => requestCameraPermission,
 );
+
+/// Saves a captured photo to the device gallery. Injectable so widget tests
+/// never touch the platform gallery channel.
+typedef PhotoSaver = Future<void> Function(String path);
+
+Future<void> defaultPhotoSaver(String path) => Gal.putImage(path);
+
+final photoSaverProvider = Provider<PhotoSaver>((ref) => defaultPhotoSaver);
