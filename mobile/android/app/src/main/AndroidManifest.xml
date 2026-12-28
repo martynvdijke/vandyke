@@ -6,6 +6,9 @@
     <!-- Photo evidence: the camera is requested at runtime before capture;
          the gallery needs no permission on modern Android. -->
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Saving a captured photo to the device gallery needs write access on
+         Android 10 (API 29) and below; newer versions use scoped storage. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
     <application
         android:label="vanDyke Ledger"
         android:name="${applicationName}"

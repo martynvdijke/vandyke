@@ -89,6 +89,23 @@ class _LogMisspellingSheetState extends ConsumerState<LogMisspellingSheet> {
       return;
     }
     if (picked == null) return;
+    if (source == ImageSource.camera) {
+      var saved = true;
+      try {
+        await ref.read(photoSaverProvider)(picked.path);
+      } catch (_) {
+        saved = false;
+      }
+      if (!mounted) return;
+      if (!saved) {
+        showVandykeSnack(
+          context,
+          'Could not save the photo to the gallery, but it is still '
+          'attached to this slip.',
+          error: true,
+        );
+      }
+    }
     if (!mounted) return;
     setState(() => _photo = picked);
   }

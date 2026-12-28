@@ -39,7 +39,10 @@ misspelling and the correction it should have been, optionally attribute it to
 a person, and optionally attach one photo:
 
 - **Camera** takes a new photo (Android asks for camera access the first time;
-  a denied permission leaves the sheet and its text untouched).
+  a denied permission leaves the sheet and its text untouched) and saves the
+  capture to the device gallery. A failed gallery save never blocks attaching
+  the photo to the slip. On Android 10 and below the gallery save asks for
+  storage access.
 - **Gallery** selects an existing photo and replaces any current attachment.
 - The chosen image is downscaled on the device to at most **2400 px on its
   longest side** and re-encoded as **JPEG at quality 85** before it is sent, so
