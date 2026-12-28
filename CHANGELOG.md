@@ -1,3 +1,10 @@
+## [1.19.1](https://github.com/martynvdijke/vandyke/compare/v1.19.0...v1.19.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **mobile:** save camera captures to the device gallery ([#72](https://github.com/martynvdijke/vandyke/issues/72)) ([457d35d](https://github.com/martynvdijke/vandyke/commit/457d35d5f0fdd4c42e4545a9913c7bf46c9f6461))
+
 # [1.19.0](https://github.com/martynvdijke/vandyke/compare/v1.18.3...v1.19.0) (2026-12-27)
 
 
