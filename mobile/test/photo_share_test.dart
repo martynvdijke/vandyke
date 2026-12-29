@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +30,7 @@ Future<ProviderContainer> _pumpSheet(
   PhotoPicker? picker,
   CameraPermissionRequest? cameraPermission,
   PhotoSaver? saver,
+  PhotoBytesSaver? bytesSaver,
   UrlSharer? sharer,
   ApiClient? client,
 }) async {
@@ -45,6 +47,8 @@ Future<ProviderContainer> _pumpSheet(
       if (cameraPermission != null)
         cameraPermissionProvider.overrideWithValue(cameraPermission),
       if (saver != null) photoSaverProvider.overrideWithValue(saver),
+      if (bytesSaver != null)
+        photoBytesSaverProvider.overrideWithValue(bytesSaver),
       if (sharer != null) urlSharerProvider.overrideWithValue(sharer),
     ],
   );
@@ -214,6 +218,125 @@ void main() {
 
     expect(shared, 'https://ledger.example.com/e/42');
     expect(sharedSubject, contains('42'));
+  });
+
+  Entry entryWithPhoto() => Entry.fromJson({
+    'id': 42,
+    'word': 'Van Dike',
+    'meaning': 'Should be vanDyke',
+    'person': 'Reception',
+    'photo_url': '/api/v1/entries/42/photo',
+    'created_at': '2026-11-08T10:00:00Z',
+  });
+
+  testWidgets('the save-photo action only appears when an entry has a photo', (
+    tester,
+  ) async {
+    final plain = Entry.fromJson({
+      'id': 41,
+      'word': 'Van Dike',
+      'meaning': 'Should be vanDyke',
+      'created_at': '2026-11-08T10:00:00Z',
+    });
+    await _pumpSheet(tester, EntryDetailSheet(entry: plain));
+    expect(find.byKey(const ValueKey('entry-save-photo')), findsNothing);
+
+    // Clear the tree so the sheet state is rebuilt for the photo entry.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpSheet(tester, EntryDetailSheet(entry: entryWithPhoto()));
+    expect(find.byKey(const ValueKey('entry-save-photo')), findsOneWidget);
+    expect(find.byKey(const ValueKey('entry-share')), findsOneWidget);
+  });
+
+  testWidgets('the detail sheet saves the entry photo to the device gallery', (
+    tester,
+  ) async {
+    final requested = <Uri>[];
+    final photoBytes = base64Decode(_pngPixel);
+    final saved = <({Uint8List bytes, String name})>[];
+    final client = MockClient((request) async {
+      requested.add(request.url);
+      return http.Response.bytes(
+        photoBytes,
+        200,
+        headers: {'content-type': 'image/png'},
+      );
+    });
+
+    await http.runWithClient(() async {
+      await _pumpSheet(
+        tester,
+        EntryDetailSheet(entry: entryWithPhoto()),
+        bytesSaver: (bytes, {required name}) async =>
+            saved.add((bytes: bytes, name: name)),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('entry-save-photo')));
+      await tester.pumpAndSettle();
+    }, () => client);
+
+    expect(requested, [
+      Uri.parse('https://ledger.example.com/api/v1/entries/42/photo?size=display'),
+    ]);
+    expect(saved, hasLength(1));
+    expect(saved.single.name, 'vandyke_42');
+    expect(saved.single.bytes, photoBytes);
+    expect(find.text('Photo saved to your device gallery.'), findsOneWidget);
+    // The sheet stays open on the entry.
+    expect(find.text('Van Dike'), findsOneWidget);
+  });
+
+  testWidgets('a failed photo download reports failure and keeps the sheet', (
+    tester,
+  ) async {
+    var saves = 0;
+    final client = MockClient(
+      (_) async => http.Response('no such photo', 404),
+    );
+
+    await http.runWithClient(() async {
+      await _pumpSheet(
+        tester,
+        EntryDetailSheet(entry: entryWithPhoto()),
+        bytesSaver: (bytes, {required name}) async => saves++,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('entry-save-photo')));
+      await tester.pumpAndSettle();
+    }, () => client);
+
+    expect(saves, 0);
+    expect(
+      find.text('Could not save the photo to your device. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Van Dike'), findsOneWidget);
+  });
+
+  testWidgets('a failed gallery save reports failure and keeps the sheet', (
+    tester,
+  ) async {
+    final client = MockClient(
+      (_) async => http.Response.bytes(base64Decode(_pngPixel), 200),
+    );
+
+    await http.runWithClient(() async {
+      await _pumpSheet(
+        tester,
+        EntryDetailSheet(entry: entryWithPhoto()),
+        bytesSaver: (bytes, {required name}) async =>
+            throw Exception('gallery denied'),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('entry-save-photo')));
+      await tester.pumpAndSettle();
+    }, () => client);
+
+    expect(
+      find.text('Could not save the photo to your device. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Van Dike'), findsOneWidget);
   });
 
   testWidgets('the detail sheet resolves a linked id by request', (

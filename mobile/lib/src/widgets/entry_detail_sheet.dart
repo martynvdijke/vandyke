@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_exception.dart';
 import '../api/models.dart';
+import '../photo.dart';
 import '../providers.dart';
 import '../share.dart';
 import '../utils.dart';
@@ -54,6 +56,7 @@ class _EntryDetailSheetState extends ConsumerState<EntryDetailSheet> {
   String _error = '';
   bool _loading = false;
   bool _notFound = false;
+  bool _savingPhoto = false;
 
   int? get _entryId => widget.entry?.id ?? widget.entryId;
 
@@ -103,6 +106,39 @@ class _EntryDetailSheetState extends ConsumerState<EntryDetailSheet> {
       serverUrl: serverUrl,
       entryId: id,
       sharer: ref.read(urlSharerProvider),
+    );
+  }
+
+  Future<void> _savePhoto() async {
+    final entry = _entry;
+    if (entry == null || !entry.hasPhoto || _savingPhoto) return;
+    final baseUrl = ref.read(apiClientProvider).baseUrl;
+    setState(() => _savingPhoto = true);
+    var saved = false;
+    try {
+      final response = await http.get(
+        Uri.parse(entry.photoFor(baseUrl, size: 'display')),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('photo request failed (${response.statusCode})');
+      }
+      // gal takes the name without an extension and adds one from the bytes.
+      await ref.read(photoBytesSaverProvider)(
+        response.bodyBytes,
+        name: 'vandyke_${entry.id}',
+      );
+      saved = true;
+    } catch (_) {
+      saved = false;
+    }
+    if (!mounted) return;
+    setState(() => _savingPhoto = false);
+    showVandykeSnack(
+      context,
+      saved
+          ? 'Photo saved to your device gallery.'
+          : 'Could not save the photo to your device. Please try again.',
+      error: !saved,
     );
   }
 
@@ -156,6 +192,21 @@ class _EntryDetailSheetState extends ConsumerState<EntryDetailSheet> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(child: _EntryEyebrow('Ledger entry · no. ${entry.id}')),
+          if (entry.hasPhoto)
+            IconButton(
+              key: const ValueKey('entry-save-photo'),
+              tooltip: 'Save photo',
+              onPressed: _savingPhoto ? null : _savePhoto,
+              visualDensity: VisualDensity.compact,
+              icon: _savingPhoto
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download_rounded, size: 20),
+              color: scheme.primary,
+            ),
           IconButton(
             key: const ValueKey('entry-share'),
             tooltip: 'Share this entry',
