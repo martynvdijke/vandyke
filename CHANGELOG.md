@@ -1,3 +1,10 @@
+# [1.20.0](https://github.com/martynvdijke/vandyke/compare/v1.19.1...v1.20.0) (2026-12-29)
+
+
+### Features
+
+* **mobile:** save ledger entry photos to device gallery ([#73](https://github.com/martynvdijke/vandyke/issues/73)) ([4b86cd8](https://github.com/martynvdijke/vandyke/commit/4b86cd86a1f0a82fd7afe6f73bdf8cb0571fd147))
+
 ## [1.19.1](https://github.com/martynvdijke/vandyke/compare/v1.19.0...v1.19.1) (2026-12-28)
 
 
