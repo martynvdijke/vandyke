@@ -75,6 +75,13 @@ entry detail sheet (and the **Share** action on the confirmation after a
 successful add) opens the platform share sheet with that absolute URL, built
 from the configured server address. A dismissed share sheet is not an error.
 
+When an entry has photo evidence, the detail sheet (opened from the ledger
+feed or a linked entry) also offers a **Save photo** action. It downloads the
+display image from `GET /api/v1/entries/{id}/photo` and saves it to the device
+gallery as `vandyke_{id}` with the format's extension. The sheet stays open
+and shows a message if the download or gallery save fails; on Android 10 and
+below the save asks for storage access.
+
 ## Deep links
 
 The app answers `/e/{id}` links through `app_links`, both when it is already

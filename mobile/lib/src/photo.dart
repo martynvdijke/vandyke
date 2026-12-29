@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
@@ -44,3 +46,17 @@ typedef PhotoSaver = Future<void> Function(String path);
 Future<void> defaultPhotoSaver(String path) => Gal.putImage(path);
 
 final photoSaverProvider = Provider<PhotoSaver>((ref) => defaultPhotoSaver);
+
+/// Saves in-memory image bytes to the device gallery. Injectable so widget
+/// tests never touch the platform gallery channel.
+typedef PhotoBytesSaver =
+    Future<void> Function(Uint8List bytes, {required String name});
+
+Future<void> defaultPhotoBytesSaver(
+  Uint8List bytes, {
+  required String name,
+}) => Gal.putImageBytes(bytes, name: name);
+
+final photoBytesSaverProvider = Provider<PhotoBytesSaver>(
+  (ref) => defaultPhotoBytesSaver,
+);
